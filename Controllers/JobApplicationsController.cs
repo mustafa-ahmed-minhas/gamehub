@@ -189,8 +189,8 @@ namespace GameHub.Controllers
                 .ThenBy(interview => interview.InterviewTime)
                 .ToList();
 
-            var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            var now = TimeOnly.FromDateTime(DateTime.UtcNow);
+            var today = DateOnly.FromDateTime(DateTime.Now);
+            var now = TimeOnly.FromDateTime(DateTime.Now);
             var nextInterview = interviews.FirstOrDefault(interview =>
                 interview.Status == InterviewStatus.Scheduled
                 && (interview.InterviewDate > today
@@ -449,7 +449,7 @@ namespace GameHub.Controllers
                 ApplicationNumber = application.ApplicationNumber,
                 CandidateName = $"{application.FirstName} {application.LastName}".Trim(),
                 JobTitle = application.JobPosting?.JobTitle ?? string.Empty,
-                InterviewDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)),
+                InterviewDate = DateOnly.FromDateTime(DateTime.Now.AddDays(1)),
                 InterviewTime = new TimeOnly(10, 0),
                 InterviewType = InterviewType.InPerson,
                 Status = InterviewStatus.Scheduled,
@@ -659,7 +659,8 @@ namespace GameHub.Controllers
                 return RedirectToAction(nameof(Details), new { id = interview.JobApplicationId });
             }
 
-            var now = DateTime.UtcNow;
+            // Interview date/time are stored as local wall-clock time.
+            var now = DateTime.Now;
             var today = DateOnly.FromDateTime(now);
             var nowTime = TimeOnly.FromDateTime(now);
             var isScheduledInFuture = interview.InterviewDate > today

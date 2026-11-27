@@ -50,7 +50,9 @@ namespace GameHub.Models.ViewModels
 
         public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
         {
-            var now = DateTime.UtcNow;
+            // Interview date/time are entered and displayed as local wall-clock time,
+            // so "now" must be compared on the same clock.
+            var now = DateTime.Now;
             var today = DateOnly.FromDateTime(now);
             var nowTime = TimeOnly.FromDateTime(now);
 

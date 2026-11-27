@@ -19,7 +19,8 @@
 
     <form asp-action="@(isEdit ? "EditInterview" : "ScheduleInterview")" method="post" class="arena-form-main" data-interview-form>
         @Html.AntiForgeryToken()
-        <input asp-for="Id" type="hidden" />
+        @* Plain value binding: asp-for would pick up the route's "id" (application id) on the create page and make the model look like an edit. *@
+        <input type="hidden" name="Id" value="@Model.Id" />
         <input asp-for="JobApplicationId" type="hidden" />
         <input asp-for="ApplicationNumber" type="hidden" />
         <input asp-for="CandidateName" type="hidden" />
@@ -46,7 +47,7 @@
             <h2><i class="bi bi-calendar-event"></i> Interview Schedule</h2>
             <label>
                 <span>Interview Date *</span>
-                <input asp-for="InterviewDate" type="date" min="@(isEdit ? null : DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd"))" />
+                <input asp-for="InterviewDate" type="date" min="@(isEdit ? null : DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd"))" />
                 <span asp-validation-for="InterviewDate"></span>
             </label>
             <label>
