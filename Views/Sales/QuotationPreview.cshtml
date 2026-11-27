@@ -5,6 +5,15 @@
     var q = Model.Quotation;
     ViewData["Title"] = q.QuotationNumber;
     Layout = "_AdminLayout";
+
+    var customerName = q.Customer != null ? q.Customer.FullName : (q.Opportunity?.Lead?.CustomerName ?? "Prospect");
+    var customerRef = q.Customer != null ? q.Customer.CustomerCode : (q.Opportunity?.OpportunityNumber ?? q.QuotationNumber);
+    var customerOrg = q.Customer != null ? q.Customer.OrganizationName : q.Opportunity?.Lead?.OrganizationName;
+    var customerEmail = q.Customer != null ? q.Customer.Email : q.Opportunity?.Lead?.Email;
+    var customerPhone = q.Customer != null ? q.Customer.PrimaryPhone : (q.Opportunity?.Lead?.Phone ?? q.Opportunity?.Lead?.WhatsAppNumber);
+    var customerAddress = q.Customer != null
+        ? string.Join(", ", new[] { q.Customer.AddressLine1, q.Customer.City }.Where(x => !string.IsNullOrWhiteSpace(x)))
+        : string.Empty;
 }
 <section class="quotation-preview-page sales-cycle-page sales-cycle-document-page">
     <div class="quotation-actions sales-cycle-document-actions">
@@ -19,7 +28,7 @@
             <div><span class="membership-status-badge @q.Status.Modifier()"><i></i>@q.Status.GetDisplayName()</span><h1>Quotation</h1><p>@q.QuotationNumber</p><p>Date: @q.QuotationDate.ToString("MMM dd, yyyy")</p><p>Valid until: @q.ValidUntil.ToString("MMM dd, yyyy")</p></div>
         </header>
         <section class="quotation-party-grid">
-            <div><h2>Customer</h2><p><strong>@q.Customer.FullName</strong></p><p>@q.Customer.CustomerCode</p><p>@(q.Customer.OrganizationName ?? "Individual")</p><p>@(q.Customer.Email ?? "-")</p><p>@q.Customer.PrimaryPhone</p><p>@q.Customer.AddressLine1 @q.Customer.City</p></div>
+            <div><h2>Customer</h2><p><strong>@customerName</strong></p><p>@customerRef</p><p>@(customerOrg ?? "Individual")</p><p>@(customerEmail ?? "-")</p><p>@(customerPhone ?? "-")</p><p>@(string.IsNullOrWhiteSpace(customerAddress) ? "-" : customerAddress)</p></div>
             <div><h2>@(q.Opportunity != null ? "Opportunity" : "Reference")</h2>@if (q.Opportunity != null) { <p><strong>@q.Opportunity.OpportunityNumber</strong></p><p>@q.Opportunity.Name</p><p>@(q.Opportunity.CustomerRequirement ?? "Requirement not recorded.")</p> } else { <p>This is a direct quotation with no linked opportunity.</p> }</div>
         </section>
         <section><h2>@(q.Subject ?? "Commercial Quotation")</h2><p>@(q.Introduction ?? "Thank you for your interest in GameHub Arena services.")</p></section>

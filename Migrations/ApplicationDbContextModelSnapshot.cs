@@ -4378,7 +4378,7 @@ namespace GameHub.Migrations
                         .HasMaxLength(8)
                         .HasColumnType("nvarchar(8)");
 
-                    b.Property<int>("CustomerId")
+                    b.Property<int?>("CustomerId")
                         .HasColumnType("int");
 
                     b.Property<string>("CustomerNotes")
@@ -6152,8 +6152,7 @@ namespace GameHub.Migrations
                     b.HasOne("GameHub.Models.Entities.Customer", "Customer")
                         .WithMany()
                         .HasForeignKey("CustomerId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("GameHub.Models.Entities.Opportunity", "Opportunity")
                         .WithMany()

@@ -67,7 +67,7 @@ namespace GameHub.Models.ViewModels
         public int? Id { get; set; }
         public string? QuotationNumber { get; set; }
         public int? OpportunityId { get; set; }
-        [Required] public int CustomerId { get; set; }
+        public int? CustomerId { get; set; }
         public int? AssignedToUserId { get; set; }
         [Required] public DateOnly QuotationDate { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow);
         [Required] public DateOnly ValidUntil { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7));

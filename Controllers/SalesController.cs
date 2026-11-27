@@ -55,9 +55,9 @@ namespace GameHub.Controllers
                 Status = x.Status,
                 GrandTotal = x.GrandTotal,
                 CurrencySymbol = x.CurrencySymbol,
-                CustomerName = x.Customer.FirstName + " " + x.Customer.LastName,
-                CustomerCode = x.Customer.CustomerCode,
-                OrganizationName = x.Customer.OrganizationName,
+                CustomerName = x.Customer != null ? x.Customer.FirstName + " " + x.Customer.LastName : (x.Opportunity != null ? x.Opportunity.Lead.CustomerName : string.Empty),
+                CustomerCode = x.Customer != null ? x.Customer.CustomerCode : string.Empty,
+                OrganizationName = x.Customer != null ? x.Customer.OrganizationName : (x.Opportunity != null ? x.Opportunity.Lead.OrganizationName : null),
                 OpportunityNumber = x.Opportunity != null ? x.Opportunity.OpportunityNumber : string.Empty,
                 OpportunityName = x.Opportunity != null ? x.Opportunity.Name : string.Empty,
                 OpportunityStage = x.Opportunity != null ? x.Opportunity.Stage : default,
@@ -118,7 +118,7 @@ namespace GameHub.Controllers
             var model = new SalesQuotationFormViewModel
             {
                 OpportunityId = opportunity.Id,
-                CustomerId = opportunity.CustomerId!.Value,
+                CustomerId = opportunity.CustomerId,
                 AssignedToUserId = opportunity.AssignedToUserId,
                 QuotationDate = DateOnly.FromDateTime(DateTime.UtcNow),
                 ValidUntil = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(Math.Max(settings.DefaultQuotationValidityDays, 1))),
@@ -128,7 +128,9 @@ namespace GameHub.Controllers
                 Currency = settings.Currency,
                 CurrencySymbol = settings.CurrencySymbol ?? "Rs",
                 OpportunityLabel = $"{opportunity.OpportunityNumber} - {opportunity.Name}",
-                CustomerLabel = $"{opportunity.Customer!.CustomerCode} - {opportunity.Customer.FullName}",
+                CustomerLabel = opportunity.Customer != null
+                    ? $"{opportunity.Customer.CustomerCode} - {opportunity.Customer.FullName}"
+                    : $"{opportunity.Lead.CustomerName} - Lead contact (no Customer account)",
                 ManualDiscountAmount = 0,
                 Items = new List<SalesQuotationItemViewModel>
                 {
@@ -560,7 +562,7 @@ namespace GameHub.Controllers
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim().ToLower();
-                query = query.Where(x => x.QuotationNumber.ToLower().Contains(term) || (x.Subject ?? "").ToLower().Contains(term) || (x.CustomerReference ?? "").ToLower().Contains(term) || x.Customer.CustomerCode.ToLower().Contains(term) || (x.Customer.FirstName + " " + x.Customer.LastName).ToLower().Contains(term) || x.Customer.PrimaryPhone.Contains(term) || (x.Opportunity != null && x.Opportunity.OpportunityNumber.ToLower().Contains(term)) || (x.Opportunity != null && x.Opportunity.Name.ToLower().Contains(term)));
+                query = query.Where(x => x.QuotationNumber.ToLower().Contains(term) || (x.Subject ?? "").ToLower().Contains(term) || (x.CustomerReference ?? "").ToLower().Contains(term) || (x.Customer != null && (x.Customer.CustomerCode.ToLower().Contains(term) || (x.Customer.FirstName + " " + x.Customer.LastName).ToLower().Contains(term) || x.Customer.PrimaryPhone.Contains(term))) || (x.Customer == null && x.Opportunity != null && x.Opportunity.Lead.CustomerName.ToLower().Contains(term)) || (x.Opportunity != null && x.Opportunity.OpportunityNumber.ToLower().Contains(term)) || (x.Opportunity != null && x.Opportunity.Name.ToLower().Contains(term)));
             }
             if (status.HasValue) query = query.Where(x => x.Status == status.Value);
             if (customerId.HasValue) query = query.Where(x => x.CustomerId == customerId.Value);
@@ -588,7 +590,7 @@ namespace GameHub.Controllers
                 "oldest" => query.OrderBy(x => x.CreatedAt),
                 "date" => desc ? query.OrderByDescending(x => x.QuotationDate) : query.OrderBy(x => x.QuotationDate),
                 "valid" => desc ? query.OrderByDescending(x => x.ValidUntil) : query.OrderBy(x => x.ValidUntil),
-                "customer" => desc ? query.OrderByDescending(x => x.Customer.FirstName) : query.OrderBy(x => x.Customer.FirstName),
+                "customer" => desc ? query.OrderByDescending(x => x.Customer != null ? x.Customer.FirstName : x.Opportunity.Lead.CustomerName) : query.OrderBy(x => x.Customer != null ? x.Customer.FirstName : x.Opportunity.Lead.CustomerName),
                 "highest" => query.OrderByDescending(x => x.GrandTotal),
                 "lowest" => query.OrderBy(x => x.GrandTotal),
                 "status" => desc ? query.OrderByDescending(x => x.Status) : query.OrderBy(x => x.Status),
@@ -599,12 +601,11 @@ namespace GameHub.Controllers
         private async Task<(bool Success, string Message, Opportunity? Opportunity)> ValidateOpportunityForQuotationAsync(int? opportunityId, int? currentQuotationId = null, int? customerId = null)
         {
             if (!opportunityId.HasValue) return (true, string.Empty, null);
-            var opportunity = await _dbContext.Opportunities.Include(x => x.Customer).FirstOrDefaultAsync(x => x.Id == opportunityId.Value);
+            var opportunity = await _dbContext.Opportunities.Include(x => x.Customer).Include(x => x.Lead).FirstOrDefaultAsync(x => x.Id == opportunityId.Value);
             if (opportunity == null || !opportunity.IsActive) return (false, "Opportunity was not found.", null);
             if (opportunity.Stage == OpportunityStage.Lost) return (false, "Lost opportunities cannot be quoted.", opportunity);
-            if (opportunity.CustomerId == null || opportunity.Customer == null) return (false, "Opportunity must be linked to a customer before quotation.", opportunity);
-            if (!opportunity.Customer.IsActive || opportunity.Customer.IsBlacklisted) return (false, "Customer is inactive or blocked.", opportunity);
-            if (customerId.HasValue && opportunity.CustomerId.Value != customerId.Value)
+            if (opportunity.Customer != null && (!opportunity.Customer.IsActive || opportunity.Customer.IsBlacklisted)) return (false, "Customer is inactive or blocked.", opportunity);
+            if (customerId.HasValue && opportunity.CustomerId.HasValue && opportunity.CustomerId.Value != customerId.Value)
             {
                 return (false, "The selected customer does not match the opportunity's customer.", opportunity);
             }
@@ -615,13 +616,14 @@ namespace GameHub.Controllers
 
         private async Task ValidateFormAsync(SalesQuotationFormViewModel model, int? id = null)
         {
-            if (model.CustomerId <= 0)
+            if (!model.CustomerId.HasValue)
             {
-                ModelState.AddModelError(nameof(model.CustomerId), "Customer is required.");
+                if (!model.OpportunityId.HasValue)
+                    ModelState.AddModelError(nameof(model.CustomerId), "Select a customer or link an opportunity with lead contact details.");
             }
             else
             {
-                var customer = await _dbContext.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == model.CustomerId && x.IsActive && !x.IsBlacklisted);
+                var customer = await _dbContext.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == model.CustomerId.Value && x.IsActive && !x.IsBlacklisted);
                 if (customer == null)
                 {
                     ModelState.AddModelError(nameof(model.CustomerId), "The selected customer does not exist or is inactive.");
@@ -745,7 +747,9 @@ namespace GameHub.Controllers
                 Currency = quotation.Currency,
                 CurrencySymbol = quotation.CurrencySymbol,
                 OpportunityLabel = quotation.Opportunity != null ? $"{quotation.Opportunity.OpportunityNumber} - {quotation.Opportunity.Name}" : null,
-                CustomerLabel = $"{quotation.Customer.CustomerCode} - {quotation.Customer.FullName}",
+                CustomerLabel = quotation.Customer != null
+                    ? $"{quotation.Customer.CustomerCode} - {quotation.Customer.FullName}"
+                    : (quotation.Opportunity != null ? $"{quotation.Opportunity.Lead.CustomerName} - Lead contact (no Customer account)" : null),
                 Items = quotation.Items.OrderBy(x => x.DisplayOrder).Select(x => new SalesQuotationItemViewModel
                 {
                     Id = x.Id,

@@ -8,7 +8,7 @@
 
     var completenessChecks = new (string Label, bool Complete)[]
     {
-        ("Customer linked", !string.IsNullOrWhiteSpace(Model.CustomerLabel)),
+        ("Customer / lead contact", Model.CustomerId.HasValue || !string.IsNullOrWhiteSpace(Model.CustomerLabel)),
         ("Opportunity linked", !string.IsNullOrWhiteSpace(Model.OpportunityLabel)),
         ("Validity set", Model.ValidUntil >= Model.QuotationDate),
         ("Subject added", !string.IsNullOrWhiteSpace(Model.Subject)),
@@ -139,7 +139,7 @@
                 <div><dt>Status</dt><dd><span class="@Model.Status.Badge()"><i></i>@Model.Status.GetDisplayName()</span></dd></div>
             </dl>
             <div class="sales-cycle-completeness">
-                <span data-complete-customer class="@(completenessChecks[0].Complete ? "complete" : "")">Customer linked</span>
+                <span data-complete-customer class="@(completenessChecks[0].Complete ? "complete" : "")">Customer / lead contact</span>
                 <span data-complete-validity class="@(completenessChecks[2].Complete ? "complete" : "")">Validity set</span>
                 <span data-complete-line class="@(completenessChecks[4].Complete ? "complete" : "")">At least one valid line</span>
                 <span data-complete-terms class="@(completenessChecks[5].Complete ? "complete" : "")">Terms added</span>

@@ -18,7 +18,12 @@
             : q.RemainingValidityDays <= 2 ? "pending" : "confirmed";
 
     var subject = string.IsNullOrWhiteSpace(q.Subject) ? (q.Opportunity != null ? q.Opportunity.Name : string.Empty) : q.Subject;
-    var initials = string.Join("", (q.Customer.FullName ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => x[0])).ToUpperInvariant();
+    var customerName = q.Customer != null ? q.Customer.FullName : (q.Opportunity?.Lead?.CustomerName ?? "Prospect");
+    var customerRef = q.Customer != null ? q.Customer.CustomerCode : (q.Opportunity?.OpportunityNumber ?? q.QuotationNumber);
+    var customerOrg = q.Customer != null ? q.Customer.OrganizationName : q.Opportunity?.Lead?.OrganizationName;
+    var customerEmail = q.Customer != null ? q.Customer.Email : q.Opportunity?.Lead?.Email;
+    var customerPhone = q.Customer != null ? q.Customer.PrimaryPhone : (q.Opportunity?.Lead?.Phone ?? q.Opportunity?.Lead?.WhatsAppNumber);
+    var initials = string.Join("", customerName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(x => x[0])).ToUpperInvariant();
     var lineCount = q.Items.Count;
     var documentCompleteness = Math.Clamp((int)Math.Round(new[] { lineCount > 0, q.Subtotal > 0, q.ValidUntil >= q.QuotationDate, !string.IsNullOrWhiteSpace(q.TermsAndConditions) }
         .Count(x => x) / 4.0 * 100), 0, 100);
@@ -78,7 +83,7 @@
             <div class="customer-hero-avatar">@(initials.Length == 0 ? "Q" : initials)</div>
             <div>
                 <h2>@subject</h2>
-                <p>@q.Customer.FullName</p>
+                <p>@customerName</p>
                 <strong class="membership-code">@q.QuotationNumber</strong>
                 <div class="customer-profile-badges">
                     <span class="@q.Status.Badge()"><i></i>@q.Status.GetDisplayName()</span>
@@ -95,9 +100,9 @@
         <div class="customer-hero-contact">
             <div><i class="bi bi-receipt"></i><span>Quotation Date</span><strong>@q.QuotationDate.ToString("dd MMM yyyy")</strong></div>
             <div><i class="bi bi-calendar2-check"></i><span>Valid Until</span><strong>@q.ValidUntil.ToString("dd MMM yyyy")</strong></div>
-            <div><i class="bi bi-person"></i><span>Customer</span><strong>@q.Customer.FullName</strong></div>
-            <div><i class="bi bi-telephone"></i><span>Phone</span><strong>@q.Customer.PrimaryPhone</strong></div>
-            <div><i class="bi bi-envelope"></i><span>Email</span><strong>@TextOrFallback(q.Customer.Email)</strong></div>
+            <div><i class="bi bi-person"></i><span>Customer</span><strong>@customerName</strong></div>
+            <div><i class="bi bi-telephone"></i><span>Phone</span><strong>@TextOrFallback(customerPhone)</strong></div>
+            <div><i class="bi bi-envelope"></i><span>Email</span><strong>@TextOrFallback(customerEmail)</strong></div>
         </div>
 
         <aside class="customer-hero-summary">
@@ -126,18 +131,21 @@
     <div class="customer-profile-layout">
         <main class="customer-profile-main">
             <article class="customer-info-card admin-reveal">
-                <header><i class="bi bi-person-vcard"></i><div><h2>Customer Details</h2><p>Account linked to this quotation.</p></div></header>
+                <header><i class="bi bi-person-vcard"></i><div><h2>Customer Details</h2><p>@(q.Customer != null ? "Account linked to this quotation." : "Lead contact details from the source opportunity.")</p></div></header>
                 <dl class="customer-meta-grid">
-                    <div><dt>Name</dt><dd>@q.Customer.FullName</dd></div>
-                    <div><dt>Code</dt><dd>@q.Customer.CustomerCode</dd></div>
-                    <div><dt>Organization</dt><dd>@TextOrFallback(q.Customer.OrganizationName)</dd></div>
-                    <div><dt>Email</dt><dd>@TextOrFallback(q.Customer.Email)</dd></div>
-                    <div><dt>Phone</dt><dd>@q.Customer.PrimaryPhone</dd></div>
+                    <div><dt>Name</dt><dd>@customerName</dd></div>
+                    <div><dt>@(q.Customer != null ? "Code" : "Reference")</dt><dd>@customerRef</dd></div>
+                    <div><dt>Organization</dt><dd>@TextOrFallback(customerOrg)</dd></div>
+                    <div><dt>Email</dt><dd>@TextOrFallback(customerEmail)</dd></div>
+                    <div><dt>Phone</dt><dd>@TextOrFallback(customerPhone)</dd></div>
                     <div><dt>Customer Reference</dt><dd>@TextOrFallback(q.CustomerReference)</dd></div>
                 </dl>
-                <div class="customer-detail-actions">
-                    <a class="admin-secondary-button" asp-controller="Customers" asp-action="Details" asp-route-id="@q.Customer.Id"><i class="bi bi-person"></i> Open Customer</a>
-                </div>
+                @if (q.Customer != null)
+                {
+                    <div class="customer-detail-actions">
+                        <a class="admin-secondary-button" asp-controller="Customers" asp-action="Details" asp-route-id="@q.Customer.Id"><i class="bi bi-person"></i> Open Customer</a>
+                    </div>
+                }
             </article>
 
             <article class="customer-info-card admin-reveal">

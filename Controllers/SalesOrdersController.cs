@@ -496,7 +496,7 @@ namespace GameHub.Controllers
             {
                 SalesQuotationId = quotation.Id,
                 OpportunityId = quotation.OpportunityId,
-                CustomerId = quotation.CustomerId,
+                CustomerId = quotation.CustomerId!.Value,
                 AssignedToUserId = quotation.AssignedToUserId,
                 OrderDate = DateOnly.FromDateTime(DateTime.UtcNow),
                 Subject = quotation.Subject ?? (quotation.Opportunity != null ? quotation.Opportunity.Name : string.Empty),
@@ -508,7 +508,7 @@ namespace GameHub.Controllers
                 CurrencySymbol = quotation.CurrencySymbol,
                 QuotationLabel = $"{quotation.QuotationNumber} - {quotation.Subject ?? (quotation.Opportunity != null ? quotation.Opportunity.Name : string.Empty)}",
                 OpportunityLabel = quotation.Opportunity != null ? $"{quotation.QuotationNumber} - {quotation.Opportunity.OpportunityNumber} - {quotation.Opportunity.Name}" : quotation.QuotationNumber,
-                CustomerLabel = $"{quotation.Customer.CustomerCode} - {quotation.Customer.FullName}",
+                CustomerLabel = $"{quotation.Customer!.CustomerCode} - {quotation.Customer.FullName}",
                 Items = quotation.Items.OrderBy(x => x.DisplayOrder).Select(x => new SalesOrderItemViewModel
                 {
                     LineNumber = x.LineNumber,
