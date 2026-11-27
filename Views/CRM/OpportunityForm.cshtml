@@ -280,6 +280,28 @@
                     </div>
                 </section>
 
+                <section class="lead-form-section">
+                    <header class="lead-section-head">
+                        <span class="lead-section-icon"><i class="bi bi-calendar-event"></i></span>
+                        <div>
+                            <h2>Follow-up Schedule</h2>
+                            <p>Plan the next touchpoint; saving adds a pending follow-up activity to the deal.</p>
+                        </div>
+                    </header>
+                    <div class="lead-form-grid">
+                        <label class="lead-field">
+                            <span class="lead-field-label">Next Follow-up</span>
+                            <input asp-for="NextFollowUpAt" type="datetime-local" />
+                            <span asp-validation-for="NextFollowUpAt" class="text-danger lead-field-error"></span>
+                        </label>
+                        <label class="lead-field lead-field-wide">
+                            <span class="lead-field-label">Follow-up Notes</span>
+                            <textarea asp-for="NextFollowUpNotes" rows="2" placeholder="What should the team follow up on?"></textarea>
+                            <span asp-validation-for="NextFollowUpNotes" class="text-danger lead-field-error"></span>
+                        </label>
+                    </div>
+                </section>
+
                 <div class="lead-form-savebar">
                     <a class="admin-secondary-button" asp-action="Index" asp-route-tab="opportunities">Cancel</a>
                     <button class="admin-action-button" type="submit"><i class="bi bi-check2"></i> Save Opportunity</button>

@@ -30,5 +30,11 @@ namespace GameHub.Models.Checkout
         public bool IsPeakRate { get; set; }
         public DateTime CreatedAtUtc { get; set; }
         public DateTime ExpiresAtUtc { get; set; }
+
+        /// <summary>
+        /// Every slot paid for by this checkout. The scalar date/time/amount fields above
+        /// mirror the first slot so older UI paths keep working; totals here are the sum.
+        /// </summary>
+        public List<OnlineBookingCheckoutSlot> Slots { get; set; } = new();
     }
 }

@@ -22,15 +22,15 @@
     </div>
 </section>
 
-<section class="booking-workspace" data-online-booking data-court-id="@Model.CourtId" data-sport-id="@Model.SportId" data-availability-url="@Url.Action("Availability", "OnlineBooking")" data-calculate-url="@Url.Action("Calculate", "OnlineBooking")" data-customer-url="@Url.Action("CustomerSummary", "OnlineBooking")" data-membership-url="@Url.Action("MembershipSummary", "OnlineBooking")">
+<section class="booking-workspace" data-online-booking data-court-id="@Model.CourtId" data-sport-id="@Model.SportId" data-max-slots="@GameHub.Controllers.OnlineBookingController.MaxSlotsPerBooking" data-availability-url="@Url.Action("Availability", "OnlineBooking")" data-calculate-url="@Url.Action("Calculate", "OnlineBooking")" data-customer-url="@Url.Action("CustomerSummary", "OnlineBooking")" data-membership-url="@Url.Action("MembershipSummary", "OnlineBooking")">
     <div class="container">
         @await Html.PartialAsync("_BookingProgress")
         <div class="booking-grid">
         <form asp-action="Review" method="post" class="booking-flow-card" data-booking-form>
             @Html.AntiForgeryToken()
             <input type="hidden" name="CourtId" value="@Model.CourtId" />
-            <input type="hidden" name="StartTime" data-selected-start />
             <input type="hidden" name="DurationMinutes" data-duration-hidden value="@Model.DurationOptions.FirstOrDefault()" />
+            <div data-slot-cart-inputs></div>
 
             <div class="booking-steps">
                 <span class="active">1 Court</span>
@@ -66,8 +66,16 @@
 
             <section class="booking-section">
                 <h2>Choose available time</h2>
+                <p>Select up to @GameHub.Controllers.OnlineBookingController.MaxSlotsPerBooking slots in total, including different dates. Pick a date above, choose times, then change the date to add more.</p>
                 <div class="slot-state" data-slot-state>Choose a date and duration to load live slots.</div>
                 <div class="slot-grid" data-slot-grid></div>
+                <div class="slot-cart" data-slot-cart hidden>
+                    <div class="slot-cart-head">
+                        <strong><i class="bi bi-basket"></i> Selected slots <span data-slot-cart-count>0</span>/@GameHub.Controllers.OnlineBookingController.MaxSlotsPerBooking</strong>
+                        <button type="button" class="slot-cart-clear" data-slot-cart-clear>Clear all</button>
+                    </div>
+                    <ul class="slot-cart-list" data-slot-cart-list></ul>
+                </div>
             </section>
 
             <section class="booking-section">
@@ -179,6 +187,7 @@
                     <span><i class="bi bi-people"></i> Players</span>
                     <strong data-summary-players>1</strong>
                 </div>
+                <ul class="summary-slot-list" data-summary-slots hidden></ul>
             </div>
 
             <div class="summary-divider"></div>
@@ -379,6 +388,63 @@
             margin-top: 2px;
             border: 1px solid rgba(214, 166, 82, .18);
         }
+
+        .slot-cart {
+            margin-top: 16px;
+            padding: 16px;
+            border: 1px dashed rgba(214, 166, 82, .45);
+            border-radius: 18px;
+            background: rgba(255, 250, 242, .9);
+        }
+        .slot-cart-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 10px;
+        }
+        .slot-cart-head strong { color: #171614; font-weight: 900; }
+        .slot-cart-clear {
+            border: none;
+            background: none;
+            color: #9c2629;
+            font-weight: 800;
+            font-size: .82rem;
+            cursor: pointer;
+        }
+        .slot-cart-list,
+        .summary-slot-list {
+            display: grid;
+            gap: 8px;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+        .slot-cart-list li,
+        .summary-slot-list li {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 9px 12px;
+            border-radius: 12px;
+            background: #fff;
+            border: 1px solid rgba(214, 166, 82, .16);
+            font-weight: 700;
+            color: #4a4238;
+        }
+        .slot-cart-list li button {
+            border: none;
+            background: none;
+            color: #9c2629;
+            cursor: pointer;
+            font-weight: 900;
+        }
+        .slot-card.in-cart {
+            border-color: rgba(35, 146, 91, .55);
+            box-shadow: 0 0 0 3px rgba(35, 146, 91, .16);
+        }
+        .summary-slot-list { margin-top: 4px; }
 
         @@media (max-width: 720px) {
             .summary-row,

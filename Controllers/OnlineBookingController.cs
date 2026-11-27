@@ -19,6 +19,7 @@ namespace GameHub.Controllers
     public class OnlineBookingController : Controller
     {
         private const string CheckoutSessionKey = "GameHub.OnlineBooking.Checkout";
+        public const int MaxSlotsPerBooking = BookingLimits.MaxSlotsPerBooking;
         private readonly ApplicationDbContext _dbContext;
         private readonly IBookingValidationService _validationService;
 
@@ -127,24 +128,29 @@ namespace GameHub.Controllers
             var customer = await GetCurrentCustomerAsync();
             if (customer == null) return Json(new { success = false, requiresLogin = true, message = "Please sign in before price review." });
 
-            var result = await ValidateAndPriceAsync(model, customer, requireVerifiedEmail: false, requirePolicies: false);
+            var result = await ValidateAndPriceSlotsAsync(model, customer, requireVerifiedEmail: false, requirePolicies: false);
             if (!result.Valid)
             {
                 return Json(new { success = false, message = result.Message });
             }
 
+            var baseAmount = result.Slots.Sum(x => x.Price.BaseAmount);
+            var discount = result.Slots.Sum(x => x.Price.MembershipDiscountAmount);
+            var tax = result.Slots.Sum(x => x.Price.TaxAmount);
+            var total = result.Slots.Sum(x => x.Price.TotalAmount);
             return Json(new
             {
                 success = true,
                 price = new
                 {
-                    result.Price!.CurrencySymbol,
-                    result.Price.BaseAmount,
-                    result.Price.MembershipDiscountAmount,
-                    result.Price.TaxAmount,
-                    result.Price.TotalAmount,
-                    result.Price.IsPeakRate,
-                    result.Price.MembershipMessage
+                    result.Slots[0].Price.CurrencySymbol,
+                    BaseAmount = baseAmount,
+                    MembershipDiscountAmount = discount,
+                    TaxAmount = tax,
+                    TotalAmount = total,
+                    IsPeakRate = result.Slots.Any(x => x.Price.IsPeakRate),
+                    MembershipMessage = result.Slots.Select(x => x.Price.MembershipMessage).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
+                    Slots = result.Slots.Select(x => new { x.BookingDate, x.Start, x.End, x.DurationMinutes, x.Price.TotalAmount })
                 }
             });
         }
@@ -159,14 +165,14 @@ namespace GameHub.Controllers
                 return RedirectToAction("Login", "Account", new { returnUrl = Url.Action(nameof(Start), new { id = model.CourtId }) });
             }
 
-            var result = await ValidateAndPriceAsync(model, customer, requireVerifiedEmail: true, requirePolicies: true);
+            var result = await ValidateAndPriceSlotsAsync(model, customer, requireVerifiedEmail: true, requirePolicies: true);
             if (!result.Valid)
             {
                 TempData.SetToast("warning", "Review Needed", result.Message);
                 return RedirectToAction(nameof(Start), new { id = model.CourtId });
             }
 
-            var checkout = CreateCheckoutSession(result.Court!, customer, model, result.Price!);
+            var checkout = CreateCheckoutSession(result.Court!, customer, model, result.Slots);
             SaveCheckoutSession(checkout);
             return View(ToCheckoutViewModel(checkout));
         }
@@ -212,33 +218,68 @@ namespace GameHub.Controllers
             return RedirectToAction(nameof(Start), courtId.HasValue ? new { id = courtId.Value } : null);
         }
 
-        private async Task<(bool Valid, string Message, Court? Court, PriceResult? Price)> ValidateAndPriceAsync(OnlineBookingReviewViewModel model, Customer customer, bool requireVerifiedEmail, bool requirePolicies)
+        private async Task<(bool Valid, string Message, Court? Court, List<PricedSlot> Slots)> ValidateAndPriceSlotsAsync(OnlineBookingReviewViewModel model, Customer customer, bool requireVerifiedEmail, bool requirePolicies)
         {
-            if (requireVerifiedEmail && !customer.EmailVerified) return (false, "Please verify your email before checkout.", null, null);
-            if (!customer.IsActive || customer.IsBlacklisted || !customer.HasOnlineAccount) return (false, "Your account cannot continue online checkout. Please contact support.", null, null);
+            if (requireVerifiedEmail && !customer.EmailVerified) return (false, "Please verify your email before checkout.", null, new());
+            if (!customer.IsActive || customer.IsBlacklisted || !customer.HasOnlineAccount) return (false, "Your account cannot continue online checkout. Please contact support.", null, new());
+
+            var requested = ResolveRequestedSlots(model);
+            if (requested.Count == 0) return (false, "Select at least one available time slot.", null, new());
+            if (requested.Count > MaxSlotsPerBooking) return (false, $"You can book a maximum of {MaxSlotsPerBooking} time slots at a time.", null, new());
 
             var settings = await GetSettingsAsync();
-            var courtValidation = await ValidateCourtDateDurationAsync(model.CourtId, model.BookingDate, model.DurationMinutes, settings);
-            if (!courtValidation.Valid) return (false, courtValidation.Message, null, null);
+            if (model.PlayerCount < 1 || model.PlayerCount > 500) return (false, "Player count is invalid.", null, new());
+            if (model.CustomerNotes?.Length > 500 || model.SpecialRequest?.Length > 500) return (false, "Notes and special requests must be 500 characters or fewer.", null, new());
+            if (requirePolicies && (!model.AcceptBookingPolicy || !model.AcceptCancellationPolicy)) return (false, "Please accept the booking and cancellation policies.", null, new());
 
-            if (!TimeOnly.TryParse(model.StartTime, out var start)) return (false, "Select a valid start time.", null, null);
-            var end = start.AddMinutes(model.DurationMinutes);
-            var court = courtValidation.Court!;
-            if (model.PlayerCount < 1 || model.PlayerCount > court.Capacity) return (false, $"Player count must be between 1 and {court.Capacity}.", null, null);
-            if (model.CustomerNotes?.Length > 500 || model.SpecialRequest?.Length > 500) return (false, "Notes and special requests must be 500 characters or fewer.", null, null);
-            if (requirePolicies && (!model.AcceptBookingPolicy || !model.AcceptCancellationPolicy)) return (false, "Please accept the booking and cancellation policies.", null, null);
+            Court? court = null;
+            var priced = new List<PricedSlot>();
+            foreach (var slot in requested)
+            {
+                var courtValidation = await ValidateCourtDateDurationAsync(model.CourtId, slot.BookingDate, slot.DurationMinutes, settings);
+                if (!courtValidation.Valid) return (false, courtValidation.Message, court, new());
+                court ??= courtValidation.Court;
 
-            var availability = await IsAvailableAsync(model.CourtId, model.BookingDate, start, end);
-            if (!availability.Available) return (false, availability.Message, null, null);
+                if (!TimeOnly.TryParse(slot.StartTime, out var start)) return (false, "Select a valid start time.", court, new());
+                var end = start.AddMinutes(slot.DurationMinutes);
+                if (model.PlayerCount > court!.Capacity) return (false, $"Player count must be between 1 and {court.Capacity}.", court, new());
 
-            var price = await CalculatePriceAsync(customer.Id, court.SportId, court.Id, model.BookingDate, start, end, model.DurationMinutes, settings);
-            if (!price.Valid) return (false, price.Message, null, null);
-            return (true, "Ready for checkout.", court, price);
+                // Slots inside one order must not overlap each other; the database recheck
+                // only knows about bookings that have already been saved.
+                if (priced.Any(existing => existing.BookingDate == slot.BookingDate && existing.Start < end && start < existing.End))
+                {
+                    return (false, $"The selected slots on {slot.BookingDate:MMM dd} overlap. Please choose distinct times.", court, new());
+                }
+
+                var availability = await IsAvailableAsync(model.CourtId, slot.BookingDate, start, end);
+                if (!availability.Available)
+                {
+                    return (false, $"{slot.BookingDate:MMM dd} {start:hh\\:mm}: {availability.Message}", court, new());
+                }
+
+                var price = await CalculatePriceAsync(customer.Id, court.SportId, court.Id, slot.BookingDate, start, end, slot.DurationMinutes, settings);
+                if (!price.Valid) return (false, price.Message, court, new());
+                priced.Add(new PricedSlot(slot.BookingDate, start, end, slot.DurationMinutes, price));
+            }
+
+            return (true, "Ready for checkout.", court, priced);
         }
 
-        private OnlineBookingCheckoutSession CreateCheckoutSession(Court court, Customer customer, OnlineBookingReviewViewModel model, PriceResult price)
+        private static List<OnlineBookingSlotInput> ResolveRequestedSlots(OnlineBookingReviewViewModel model)
         {
-            var start = TimeOnly.Parse(model.StartTime);
+            var slots = (model.Slots ?? new List<OnlineBookingSlotInput>())
+                .Where(x => x.BookingDate != default && !string.IsNullOrWhiteSpace(x.StartTime) && x.DurationMinutes > 0)
+                .ToList();
+            if (slots.Count == 0 && model.BookingDate != default && !string.IsNullOrWhiteSpace(model.StartTime) && model.DurationMinutes > 0)
+            {
+                slots.Add(new OnlineBookingSlotInput { BookingDate = model.BookingDate, StartTime = model.StartTime, DurationMinutes = model.DurationMinutes });
+            }
+            return slots;
+        }
+
+        private OnlineBookingCheckoutSession CreateCheckoutSession(Court court, Customer customer, OnlineBookingReviewViewModel model, IReadOnlyList<PricedSlot> slots)
+        {
+            var first = slots[0];
             return new OnlineBookingCheckoutSession
             {
                 CheckoutToken = Guid.NewGuid().ToString("N"),
@@ -248,25 +289,38 @@ namespace GameHub.Controllers
                 SportId = court.SportId,
                 FacilityId = court.FacilityId,
                 CourtId = court.Id,
-                ArenaName = price.ArenaName,
+                ArenaName = first.Price.ArenaName,
                 SportName = court.Sport.Name,
                 FacilityName = court.Facility.Name,
                 CourtName = court.Name,
-                CurrencySymbol = price.CurrencySymbol,
-                BookingDate = model.BookingDate,
-                StartTime = start,
-                EndTime = start.AddMinutes(model.DurationMinutes),
-                DurationMinutes = model.DurationMinutes,
+                CurrencySymbol = first.Price.CurrencySymbol,
+                BookingDate = first.BookingDate,
+                StartTime = first.Start,
+                EndTime = first.End,
+                DurationMinutes = first.DurationMinutes,
                 PlayerCount = model.PlayerCount,
-                CustomerMembershipId = price.CustomerMembershipId,
-                MembershipSummary = price.MembershipMessage,
+                CustomerMembershipId = first.Price.CustomerMembershipId,
+                MembershipSummary = slots.Select(x => x.Price.MembershipMessage).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
                 CustomerNotes = Clean(model.CustomerNotes),
                 SpecialRequest = Clean(model.SpecialRequest),
-                BaseAmount = price.BaseAmount,
-                MembershipDiscountAmount = price.MembershipDiscountAmount,
-                TaxAmount = price.TaxAmount,
-                TotalAmount = price.TotalAmount,
-                IsPeakRate = price.IsPeakRate,
+                BaseAmount = slots.Sum(x => x.Price.BaseAmount),
+                MembershipDiscountAmount = slots.Sum(x => x.Price.MembershipDiscountAmount),
+                TaxAmount = slots.Sum(x => x.Price.TaxAmount),
+                TotalAmount = slots.Sum(x => x.Price.TotalAmount),
+                IsPeakRate = slots.Any(x => x.Price.IsPeakRate),
+                Slots = slots.Select(x => new OnlineBookingCheckoutSlot
+                {
+                    BookingDate = x.BookingDate,
+                    StartTime = x.Start,
+                    EndTime = x.End,
+                    DurationMinutes = x.DurationMinutes,
+                    CustomerMembershipId = x.Price.CustomerMembershipId,
+                    BaseAmount = x.Price.BaseAmount,
+                    MembershipDiscountAmount = x.Price.MembershipDiscountAmount,
+                    TaxAmount = x.Price.TaxAmount,
+                    TotalAmount = x.Price.TotalAmount,
+                    IsPeakRate = x.Price.IsPeakRate
+                }).ToList(),
                 CreatedAtUtc = DateTime.UtcNow,
                 ExpiresAtUtc = DateTime.UtcNow.AddMinutes(15)
             };
@@ -519,9 +573,12 @@ namespace GameHub.Controllers
                 IsPeakRate = checkout.IsPeakRate,
                 ExpiresAtUtc = checkout.ExpiresAtUtc,
                 SecondsRemaining = seconds,
-                IsExpired = seconds <= 0
+                IsExpired = seconds <= 0,
+                Slots = checkout.Slots
             };
         }
+
+        private sealed record PricedSlot(DateOnly BookingDate, TimeOnly Start, TimeOnly End, int DurationMinutes, PriceResult Price);
 
         private async Task<SystemSettings> GetSettingsAsync()
         {

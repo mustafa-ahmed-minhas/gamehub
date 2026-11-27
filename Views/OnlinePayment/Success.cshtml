@@ -2,6 +2,7 @@
 @{
     ViewData["Title"] = "Booking Confirmed";
     Layout = "_CustomerLayout";
+    var receipts = ViewBag.Receipts as IReadOnlyList<GameHub.Models.Entities.PaymentReceipt> ?? Array.Empty<GameHub.Models.Entities.PaymentReceipt>();
 }
 <section class="payment-result success">
     <div class="container result-panel">
@@ -16,6 +17,16 @@
             <span>Payment Method</span><strong>@Model.PaymentMethod.GetDisplayName()</strong>
             <span>Status</span><strong>Confirmed / Paid</strong>
         </div>
+        @if (receipts.Count > 1)
+        {
+            <div class="result-grid">
+                @foreach (var receipt in receipts)
+                {
+                    <span>@receipt.BookingNumber</span>
+                    <strong>@receipt.Booking.BookingDate.ToString("MMM dd, yyyy") · @receipt.Booking.StartTime.ToString("hh:mm tt") - @receipt.Booking.EndTime.ToString("hh:mm tt")</strong>
+                }
+            </div>
+        }
         <div class="result-actions">
             <a class="btn-premium" asp-controller="MyBookings" asp-action="Details" asp-route-id="@Model.BookingId">View Booking</a>
             <a class="btn-ghost-light" asp-controller="MyBookings" asp-action="Receipt" asp-route-bookingId="@Model.BookingId">Print Receipt</a>

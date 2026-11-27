@@ -15,6 +15,11 @@ namespace GameHub.Models.Enums
         /// working. The workflow can never set it again; a Lost lead can only be
         /// reopened back to Contacted (see LeadStatusRules).
         /// </summary>
-        Lost
+        Lost,
+        /// <summary>
+        /// Lead is parked while waiting on the customer or an internal decision.
+        /// Set directly from the lead listing; it is not a qualification step.
+        /// </summary>
+        Pending
     }
 }

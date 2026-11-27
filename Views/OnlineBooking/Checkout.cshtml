@@ -26,9 +26,19 @@
                 <div class="review-list premium-review-list">
                     <div><i class="bi bi-person"></i><strong>Customer</strong><span>@Model.CustomerName (@Model.CustomerCode)</span></div>
                     <div><i class="bi bi-geo-alt"></i><strong>Court</strong><span>@Model.CourtName · @Model.SportName · @Model.FacilityName</span></div>
-                    <div><i class="bi bi-calendar3"></i><strong>Date</strong><span>@Model.BookingDate.ToString("dddd, MMM dd yyyy")</span></div>
-                    <div><i class="bi bi-clock"></i><strong>Time</strong><span>@Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</span></div>
-                    <div><i class="bi bi-hourglass-split"></i><strong>Duration</strong><span>@Model.DurationMinutes minutes</span></div>
+                    @if (Model.Slots.Count > 1)
+                    {
+                        foreach (var slot in Model.Slots)
+                        {
+                            <div><i class="bi bi-calendar3"></i><strong>@slot.BookingDate.ToString("ddd, MMM dd")</strong><span>@slot.StartTime.ToString("hh:mm tt") - @slot.EndTime.ToString("hh:mm tt") · @slot.DurationMinutes minutes</span></div>
+                        }
+                    }
+                    else
+                    {
+                        <div><i class="bi bi-calendar3"></i><strong>Date</strong><span>@Model.BookingDate.ToString("dddd, MMM dd yyyy")</span></div>
+                        <div><i class="bi bi-clock"></i><strong>Time</strong><span>@Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</span></div>
+                        <div><i class="bi bi-hourglass-split"></i><strong>Duration</strong><span>@Model.DurationMinutes minutes</span></div>
+                    }
                     <div><i class="bi bi-people"></i><strong>Players</strong><span>@Model.PlayerCount</span></div>
                     <div><i class="bi bi-stars"></i><strong>Membership</strong><span>@(Model.MembershipSummary ?? "No membership benefit applied")</span></div>
                     <div><i class="bi bi-check2-circle"></i><strong>Policies</strong><span>Booking and cancellation policies accepted</span></div>

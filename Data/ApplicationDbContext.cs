@@ -531,7 +531,9 @@ namespace GameHub.Data
             modelBuilder.Entity<PaymentReceipt>(entity =>
             {
                 entity.HasIndex(receipt => receipt.ReceiptNumber).IsUnique();
-                entity.HasIndex(receipt => receipt.PaymentTransactionId).IsUnique();
+                // One payment can settle several bookings (multi-slot checkout), so the
+                // uniqueness is per booking within the payment rather than per payment.
+                entity.HasIndex(receipt => new { receipt.PaymentTransactionId, receipt.BookingId }).IsUnique();
                 entity.Property(receipt => receipt.ReceiptNumber).IsRequired().HasMaxLength(30);
                 entity.Property(receipt => receipt.PaymentMethod).HasConversion<string>().HasMaxLength(30);
                 entity.Property(receipt => receipt.AmountPaid).HasPrecision(12, 2);

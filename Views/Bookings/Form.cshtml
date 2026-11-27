@@ -95,6 +95,53 @@
                 <div class="booking-helper" data-slot-status></div>
             </section>
 
+            @if (!Model.IsEditMode)
+            {
+                <section class="booking-form-card" data-additional-slots data-max-slots="@BookingLimits.MaxSlotsPerBooking">
+                    <h2><i class="bi bi-plus-square"></i> Additional Slots</h2>
+                    <p class="booking-helper">Create a walk-in group by adding up to @BookingLimits.MaxSlotsPerBooking slots in total (including other dates). Each extra slot becomes its own booking with its own invoice; the Amount Paid above applies only to the primary slot.</p>
+                    <div class="booking-additional-list" data-additional-slot-list>
+                        @for (var i = 0; i < Model.AdditionalSlots.Count; i++)
+                        {
+                            <div class="booking-additional-row" data-additional-slot-row>
+                                <label class="booking-field">
+                                    <span>Date</span>
+                                    <input type="date" name="AdditionalSlots[@i].BookingDate" min="@minDate" max="@maxDate" value="@Model.AdditionalSlots[i].BookingDate.ToString("yyyy-MM-dd")" />
+                                </label>
+                                <label class="booking-field">
+                                    <span>Start Time</span>
+                                    <input type="time" name="AdditionalSlots[@i].StartTime" value="@Model.AdditionalSlots[i].StartTime.ToString("HH:mm")" />
+                                </label>
+                                <label class="booking-field">
+                                    <span>Duration (min)</span>
+                                    <input type="number" name="AdditionalSlots[@i].DurationMinutes" min="15" max="240" step="15" value="@Model.AdditionalSlots[i].DurationMinutes" />
+                                </label>
+                                <button type="button" class="booking-additional-remove" data-remove-slot title="Remove slot" aria-label="Remove slot"><i class="bi bi-x-lg"></i></button>
+                            </div>
+                        }
+                    </div>
+                    <button type="button" class="booking-btn booking-btn-secondary" data-add-slot><i class="bi bi-plus-lg"></i><span>Add another slot</span></button>
+                    <div class="booking-helper" data-additional-slot-status></div>
+                    <template data-additional-slot-template>
+                        <div class="booking-additional-row" data-additional-slot-row>
+                            <label class="booking-field">
+                                <span>Date</span>
+                                <input type="date" name="AdditionalSlots[__index__].BookingDate" min="@minDate" max="@maxDate" value="@DateTime.UtcNow.ToString("yyyy-MM-dd")" />
+                            </label>
+                            <label class="booking-field">
+                                <span>Start Time</span>
+                                <input type="time" name="AdditionalSlots[__index__].StartTime" />
+                            </label>
+                            <label class="booking-field">
+                                <span>Duration (min)</span>
+                                <input type="number" name="AdditionalSlots[__index__].DurationMinutes" min="15" max="240" step="15" value="@slotDuration" />
+                            </label>
+                            <button type="button" class="booking-additional-remove" data-remove-slot title="Remove slot" aria-label="Remove slot"><i class="bi bi-x-lg"></i></button>
+                        </div>
+                    </template>
+                </section>
+            }
+
             <section class="booking-form-card">
                 <h2><i class="bi bi-cash-stack"></i> Pricing &amp; Payment</h2>
                 <div class="booking-form-two">

@@ -4,7 +4,7 @@
 @using System.Net
 @{
     var activeFilters = new[] { "status", "source", "priority", "serviceInterest", "assignedToUserId", "sportId" }.Count(x => !string.IsNullOrWhiteSpace(Q(x)));
-    var stages = new[] { LeadStatus.New, LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Qualified, LeadStatus.Converted, LeadStatus.Lost, LeadStatus.Disqualified };
+    var stages = new[] { LeadStatus.New, LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Pending, LeadStatus.Qualified, LeadStatus.Converted, LeadStatus.Lost, LeadStatus.Disqualified };
     var hasFilters = !string.IsNullOrWhiteSpace(Model.Search) || activeFilters > 0;
     var start = Model.Leads.Count == 0 ? 0 : ((Model.CurrentPage - 1) * Model.PageSize) + 1;
     var end = Math.Min(Model.CurrentPage * Model.PageSize, Model.TotalRecords);
@@ -210,6 +210,14 @@
                                                 {
                                                     <button class="dropdown-item" type="button" data-crm-lead-action="qualify" data-lead-id="@lead.Id" data-lead-number="@lead.LeadNumber" data-lead-name="@lead.CustomerName" data-lead-details-url="@Url.Action("LeadDetails", "CRM", new { id = lead.Id })"><i class="bi bi-patch-check"></i> Qualify</button>
                                                     <button class="dropdown-item" type="button" data-crm-lead-action="disqualify" data-lead-id="@lead.Id" data-lead-number="@lead.LeadNumber" data-lead-name="@lead.CustomerName" data-lead-details-url="@Url.Action("LeadDetails", "CRM", new { id = lead.Id })"><i class="bi bi-x-circle"></i> Disqualify</button>
+                                                    @if (lead.Status != LeadStatus.Pending)
+                                                    {
+                                                        <form method="post" asp-action="MarkLeadPending" asp-route-id="@lead.Id" class="crm-dropdown-form">
+                                                            @Html.AntiForgeryToken()
+                                                            <input type="hidden" name="returnUrl" value="@(Context.Request.Path.ToString() + Context.Request.QueryString.ToString())" />
+                                                            <button class="dropdown-item" type="submit"><i class="bi bi-pause-circle"></i> Pending</button>
+                                                        </form>
+                                                    }
                                                 }
                                                 @if (!lead.IsConverted && lead.Status == LeadStatus.Qualified && Model.CanManageOpportunities)
                                                 {
@@ -262,6 +270,20 @@
                                 <span class="lead-field-label" data-lead-action-label>Qualification Notes</span>
                                 <textarea name="qualificationNotes" rows="3" required data-lead-action-input></textarea>
                             </label>
+                            <div class="lead-form-grid" data-lead-followup-fields hidden>
+                                <label class="lead-field">
+                                    <span class="lead-field-label">Follow-up Date <small class="opp-field-optional">optional</small></span>
+                                    <input name="followUpDate" type="date" />
+                                </label>
+                                <label class="lead-field">
+                                    <span class="lead-field-label">Follow-up Time</span>
+                                    <input name="followUpTime" type="time" />
+                                </label>
+                                <label class="lead-field lead-field-wide">
+                                    <span class="lead-field-label">Follow-up Notes</span>
+                                    <textarea name="followUpNotes" rows="2" placeholder="What should the team follow up on?"></textarea>
+                                </label>
+                            </div>
                             <p class="crm-convert-note" data-lead-action-note><i class="bi bi-info-circle"></i> Qualifying marks this lead as Qualified and makes it available for opportunity conversion.</p>
                         </div>
                         <div class="modal-footer">

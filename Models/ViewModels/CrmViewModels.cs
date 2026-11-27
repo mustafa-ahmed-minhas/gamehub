@@ -127,6 +127,7 @@ namespace GameHub.Models.ViewModels
         public LeadStatus Status { get; set; } = LeadStatus.New;
         public LeadPriority Priority { get; set; } = LeadPriority.Medium;
         public DateTime? NextFollowUpAt { get; set; }
+        [MaxLength(500)] public string? NextFollowUpNotes { get; set; }
         [MaxLength(1500)] public string? QualificationNotes { get; set; }
         [MaxLength(500)] public string? DisqualificationReason { get; set; }
         [MaxLength(2000)] public string? InternalNotes { get; set; }
@@ -170,6 +171,9 @@ namespace GameHub.Models.ViewModels
         [MaxLength(1500)] public string? ProposedSolution { get; set; }
         [MaxLength(1000)] public string? CompetitorInformation { get; set; }
         [MaxLength(500)] public string? LossReason { get; set; }
+        /// <summary>Optional follow-up captured with the opportunity; stored as an activity.</summary>
+        public DateTime? NextFollowUpAt { get; set; }
+        [MaxLength(500)] public string? NextFollowUpNotes { get; set; }
         [MaxLength(500), RegularExpression(@"^[A-Za-z0-9\s,#\-]*$", ErrorMessage = "Use letters, numbers, spaces, commas, hashtags and hyphens only.")]
         public string? Tags { get; set; }
         public bool IsActive { get; set; } = true;

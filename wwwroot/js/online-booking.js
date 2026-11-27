@@ -10,13 +10,22 @@
         const form = document.querySelector('[data-booking-form]');
         const dateInput = document.querySelector('[data-booking-date]');
         const durationHidden = document.querySelector('[data-duration-hidden]');
-        const selectedStart = document.querySelector('[data-selected-start]');
         const slotGrid = document.querySelector('[data-slot-grid]');
         const slotState = document.querySelector('[data-slot-state]');
+        const slotCart = document.querySelector('[data-slot-cart]');
+        const slotCartList = document.querySelector('[data-slot-cart-list]');
+        const slotCartCount = document.querySelector('[data-slot-cart-count]');
+        const slotCartInputs = document.querySelector('[data-slot-cart-inputs]');
+        const summarySlotList = document.querySelector('[data-summary-slots]');
+        const maxSlots = Math.max(1, Number(root.dataset.maxSlots) || 5);
         const playerCount = document.querySelector('[data-player-count]');
         const token = form?.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
         const currency = document.querySelector('[data-summary-total]')?.textContent || '';
         const customerPanel = document.querySelector('[data-customer-panel]');
+        const cart = [];
+
+        const slotKey = (date, start, duration) => `${date}|${start}|${duration}`;
+        const currentKey = (start) => slotKey(dateInput?.value, start, durationHidden?.value);
 
         document.querySelectorAll('[data-quick-date]').forEach((button) => {
             button.addEventListener('click', () => {
@@ -30,7 +39,6 @@
                 document.querySelectorAll('[data-duration]').forEach((item) => item.classList.remove('selected'));
                 button.classList.add('selected');
                 durationHidden.value = button.dataset.duration;
-                selectedStart.value = '';
                 loadSlots();
             });
         });
@@ -39,6 +47,11 @@
         playerCount?.addEventListener('input', () => {
             document.querySelector('[data-summary-players]').textContent = playerCount.value || '1';
             calculatePrice();
+        });
+
+        document.querySelector('[data-slot-cart-clear]')?.addEventListener('click', () => {
+            cart.length = 0;
+            syncCart();
         });
 
         async function loadSlots() {
@@ -55,7 +68,7 @@
                     return;
                 }
 
-                slotState.textContent = data.slots.length ? 'Select one of the available times below.' : 'No schedule or available slots for this selection.';
+                slotState.textContent = data.slots.length ? 'Select one or more available times below.' : 'No schedule or available slots for this selection.';
                 slotGrid.innerHTML = data.slots.map((slot) => `
                     <button type="button" class="slot-card" ${slot.isAvailable ? '' : 'disabled'} data-slot-start="${escapeHtml(slot.startTime)}" data-slot-display="${escapeHtml(slot.displayTime)}" data-slot-price="${escapeHtml(slot.formattedPrice)}">
                         <strong>${escapeHtml(slot.displayTime)}</strong>
@@ -65,20 +78,85 @@
                     </button>`).join('');
 
                 slotGrid.querySelectorAll('[data-slot-start]').forEach((button) => {
-                    button.addEventListener('click', () => {
-                        slotGrid.querySelectorAll('.slot-card').forEach((item) => item.classList.remove('selected'));
-                        button.classList.add('selected');
-                        selectedStart.value = button.dataset.slotStart;
-                        document.querySelector('[data-summary-date]').textContent = dateInput.value;
-                        document.querySelector('[data-summary-time]').textContent = button.dataset.slotDisplay;
-                        document.querySelector('[data-summary-pricing]').textContent = button.dataset.slotPrice;
-                        calculatePrice();
-                    });
+                    button.addEventListener('click', () => toggleSlot(button));
                 });
+                markGridSelections();
             } catch {
                 slotState.textContent = 'Availability could not be loaded. Please try again.';
                 slotGrid.innerHTML = '';
             }
+        }
+
+        function toggleSlot(button) {
+            if (!dateInput?.value || !durationHidden?.value) return;
+            const key = currentKey(button.dataset.slotStart);
+            const existing = cart.findIndex((slot) => slot.key === key);
+            if (existing >= 0) {
+                cart.splice(existing, 1);
+            } else {
+                if (cart.length >= maxSlots) {
+                    toast('warning', 'Slot Limit Reached', `You can select a maximum of ${maxSlots} slots per booking, including across different dates.`);
+                    return;
+                }
+                cart.push({
+                    key,
+                    date: dateInput.value,
+                    start: button.dataset.slotStart,
+                    display: button.dataset.slotDisplay,
+                    price: button.dataset.slotPrice,
+                    duration: Number(durationHidden.value)
+                });
+            }
+            syncCart();
+        }
+
+        function markGridSelections() {
+            slotGrid?.querySelectorAll('[data-slot-start]').forEach((button) => {
+                button.classList.toggle('in-cart', cart.some((slot) => slot.key === currentKey(button.dataset.slotStart)));
+            });
+        }
+
+        function syncCart() {
+            const ordered = [...cart].sort((a, b) => a.date === b.date ? a.start.localeCompare(b.start) : a.date.localeCompare(b.date));
+            if (slotCart) slotCart.hidden = ordered.length === 0;
+            if (slotCartCount) slotCartCount.textContent = String(ordered.length);
+            if (slotCartList) {
+                slotCartList.innerHTML = ordered.map((slot) => `
+                    <li>
+                        <span><i class="bi bi-calendar-check"></i> ${escapeHtml(slot.date)} · ${escapeHtml(slot.display)}</span>
+                        <span>${escapeHtml(slot.price)} <button type="button" data-slot-remove="${escapeHtml(slot.key)}" aria-label="Remove slot"><i class="bi bi-x-lg"></i></button></span>
+                    </li>`).join('');
+                slotCartList.querySelectorAll('[data-slot-remove]').forEach((button) => {
+                    button.addEventListener('click', () => {
+                        const index = cart.findIndex((slot) => slot.key === button.dataset.slotRemove);
+                        if (index >= 0) cart.splice(index, 1);
+                        syncCart();
+                    });
+                });
+            }
+            if (slotCartInputs) {
+                slotCartInputs.innerHTML = ordered.map((slot, index) => `
+                    <input type="hidden" name="Slots[${index}].BookingDate" value="${escapeHtml(slot.date)}" />
+                    <input type="hidden" name="Slots[${index}].StartTime" value="${escapeHtml(slot.start)}" />
+                    <input type="hidden" name="Slots[${index}].DurationMinutes" value="${escapeHtml(String(slot.duration))}" />`).join('');
+            }
+
+            const first = ordered[0];
+            const dateLabel = document.querySelector('[data-summary-date]');
+            const timeLabel = document.querySelector('[data-summary-time]');
+            const durationLabel = document.querySelector('[data-summary-pricing]');
+            const statusBadge = document.querySelector('[data-summary-status]');
+            if (dateLabel) dateLabel.textContent = first ? (ordered.length > 1 ? `${ordered.length} dates` : first.date) : 'Not selected';
+            if (timeLabel) timeLabel.textContent = first ? (ordered.length > 1 ? `${ordered.length} slots selected` : first.display) : 'Choose a slot';
+            if (durationLabel) durationLabel.textContent = first ? `${first.duration} minutes` : 'Awaiting slot';
+            if (statusBadge) statusBadge.textContent = first ? `${ordered.length}/${maxSlots} selected` : 'Awaiting slot';
+            if (summarySlotList) {
+                summarySlotList.hidden = ordered.length < 2;
+                summarySlotList.innerHTML = ordered.map((slot) => `<li><span>${escapeHtml(slot.date)}</span><strong>${escapeHtml(slot.display)}</strong></li>`).join('');
+            }
+
+            markGridSelections();
+            calculatePrice();
         }
 
         async function loadCustomerSummary() {
@@ -145,10 +223,12 @@
         }
 
         async function calculatePrice() {
-            if (!selectedStart.value) return;
+            const totalLabel = document.querySelector('[data-summary-total]');
+            if (!cart.length) {
+                if (totalLabel) totalLabel.textContent = '-';
+                return;
+            }
             const body = new URLSearchParams(new FormData(form));
-            body.set('StartTime', selectedStart.value);
-            body.set('DurationMinutes', durationHidden.value);
             body.set('__RequestVerificationToken', token);
             try {
                 const response = await fetch(root.dataset.calculateUrl, {
@@ -158,7 +238,7 @@
                 });
                 const data = await response.json();
                 if (!data.success) {
-                    document.querySelector('[data-summary-total]').textContent = data.message || 'Sign in to calculate';
+                    if (totalLabel) totalLabel.textContent = data.message || 'Sign in to calculate';
                     return;
                 }
                 const price = data.price;
@@ -166,16 +246,21 @@
                 document.querySelector('[data-summary-base]').textContent = `${symbol} ${Number(price.baseAmount).toLocaleString()}`;
                 document.querySelector('[data-summary-discount]').textContent = `- ${symbol} ${Number(price.membershipDiscountAmount).toLocaleString()}`;
                 document.querySelector('[data-summary-tax]').textContent = `${symbol} ${Number(price.taxAmount).toLocaleString()}`;
-                document.querySelector('[data-summary-total]').textContent = `${symbol} ${Number(price.totalAmount).toLocaleString()}`;
+                if (totalLabel) totalLabel.textContent = `${symbol} ${Number(price.totalAmount).toLocaleString()}`;
             } catch {
-                document.querySelector('[data-summary-total]').textContent = 'Unable to calculate';
+                if (totalLabel) totalLabel.textContent = 'Unable to calculate';
             }
         }
 
         form?.addEventListener('submit', (event) => {
-            if (!selectedStart.value) {
+            if (!cart.length) {
                 event.preventDefault();
-                toast('warning', 'Select a Slot', 'Please select an available time slot before review.');
+                toast('warning', 'Select a Slot', 'Please select at least one available time slot before review.');
+                return;
+            }
+            if (cart.length > maxSlots) {
+                event.preventDefault();
+                toast('warning', 'Slot Limit Reached', `You can select a maximum of ${maxSlots} slots per booking.`);
                 return;
             }
             const button = document.querySelector('[data-review-submit]');

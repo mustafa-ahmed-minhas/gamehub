@@ -221,17 +221,18 @@ namespace GameHub.Services.Implementations
             refund.CompletedAt = now;
             refund.UpdatedAt = now;
 
-            // Update PaymentTransaction status
-            // Only set to Refunded for full refunds; for partial refunds, keep as Succeeded
-            var isFullRefund = refund.Amount >= refund.Booking.PaidAmount - 0.01m; // Allow small rounding difference
-            if (isFullRefund)
+            // Update PaymentTransaction status: only the refund that clears the whole
+            // payment makes it Refunded, because one payment may cover several bookings.
+            var isFullTransactionRefund = await IsFullTransactionRefundAsync(refund);
+            if (isFullTransactionRefund)
             {
                 refund.PaymentTransaction.Status = PaymentTransactionStatus.Refunded;
                 refund.PaymentTransaction.RefundedAt = now;
             }
             refund.PaymentTransaction.UpdatedAt = now;
 
-            // Restore membership hours for full refunds
+            // Booking-level effects stay scoped to this booking's share of the payment.
+            var isFullRefund = refund.Amount >= refund.Booking.PaidAmount - 0.01m; // Allow small rounding difference
             if (isFullRefund)
             {
                 await RestoreMembershipHoursAsync(refund.BookingId);
@@ -312,17 +313,18 @@ namespace GameHub.Services.Implementations
             refund.GatewayRefundReference = gatewayRefundReference ?? $"MANUAL-{refund.RefundNumber}";
             refund.UpdatedAt = now;
 
-            // Update PaymentTransaction status
-            // Only set to Refunded for full refunds; for partial refunds, keep as Succeeded
-            var isFullRefund = refund.Amount >= refund.Booking.PaidAmount - 0.01m; // Allow small rounding difference
-            if (isFullRefund)
+            // Update PaymentTransaction status: only the refund that clears the whole
+            // payment makes it Refunded, because one payment may cover several bookings.
+            var isFullTransactionRefund = await IsFullTransactionRefundAsync(refund);
+            if (isFullTransactionRefund)
             {
                 refund.PaymentTransaction.Status = PaymentTransactionStatus.Refunded;
                 refund.PaymentTransaction.RefundedAt = now;
             }
             refund.PaymentTransaction.UpdatedAt = now;
 
-            // Restore membership hours for full refunds
+            // Booking-level effects stay scoped to this booking's share of the payment.
+            var isFullRefund = refund.Amount >= refund.Booking.PaidAmount - 0.01m; // Allow small rounding difference
             if (isFullRefund)
             {
                 await RestoreMembershipHoursAsync(refund.BookingId);
@@ -437,9 +439,11 @@ namespace GameHub.Services.Implementations
                     totalPaid = invoice.PaymentAllocations.Sum(x => x.Amount);
                 }
             }
-            else if (booking.PaymentTransaction != null)
+            else if (booking.PaymentTransaction != null
+                || await _dbContext.PaymentReceipts.AnyAsync(x => x.BookingId == bookingId))
             {
-                // Fallback for bookings without SalesOrder (legacy or non-integrated)
+                // Fallback for bookings without SalesOrder (legacy or non-integrated).
+                // Sibling bookings in a multi-slot checkout reach the payment via their receipt.
                 totalPaid = booking.PaidAmount;
             }
 
@@ -449,6 +453,19 @@ namespace GameHub.Services.Implementations
                 .SumAsync(x => (decimal?)x.Amount) ?? 0;
 
             return Math.Max(0, totalPaid - refundedAmount);
+        }
+
+        /// <summary>
+        /// A payment can settle several bookings; only the last completed refund makes it Refunded.
+        /// </summary>
+        private async Task<bool> IsFullTransactionRefundAsync(PaymentRefund refund)
+        {
+            var refundedBefore = await _dbContext.PaymentRefunds
+                .Where(x => x.PaymentTransactionId == refund.PaymentTransactionId
+                    && x.Status == RefundStatus.Completed
+                    && x.Id != refund.Id)
+                .SumAsync(x => (decimal?)x.Amount) ?? 0;
+            return refundedBefore + refund.Amount >= refund.PaymentTransaction.Amount - 0.01m;
         }
 
         public async Task<List<PaymentRefund>> GetRefundsForBookingAsync(int bookingId)

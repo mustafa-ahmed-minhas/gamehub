@@ -176,6 +176,13 @@
                     if (note) note.innerHTML = isQualify
                         ? '<i class="bi bi-info-circle"></i> Qualifying marks this lead as Qualified and makes it available for opportunity conversion.'
                         : '<i class="bi bi-info-circle"></i> Disqualifying blocks conversion into an opportunity. The reason is kept in the activity timeline.';
+                    const followFields = leadActionModal.querySelector('[data-lead-followup-fields]');
+                    if (followFields) {
+                        followFields.hidden = !isQualify;
+                        followFields.querySelectorAll('input, textarea').forEach((field) => {
+                            field.value = '';
+                        });
+                    }
                     delete form.dataset.submitting;
                     // The dropdown stays open behind the backdrop otherwise.
                     const toggle = button.closest('.dropdown')?.querySelector('[data-bs-toggle="dropdown"]');

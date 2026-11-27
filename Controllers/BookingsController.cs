@@ -290,25 +290,65 @@ namespace GameHub.Controllers
             if (!CanManage()) return RedirectToAction("NotFound", "Error");
             NormalizeForm(model);
             await ValidateBookingAsync(model);
+
+            // Walk-in groups: the primary slot plus optional extra slots, all created together.
+            // The whole request is capped so one submission can never create more than five slots.
+            var slotModels = new List<BookingFormViewModel> { model };
+            var extraSlots = (model.AdditionalSlots ?? new List<BookingSlotInput>())
+                .Where(x => x.DurationMinutes > 0)
+                .ToList();
+            model.AdditionalSlots = extraSlots;
+            if (1 + extraSlots.Count > BookingLimits.MaxSlotsPerBooking)
+            {
+                ModelState.AddModelError(string.Empty, $"A single manual booking can create at most {BookingLimits.MaxSlotsPerBooking} slots.");
+                TempData.SetToast("warning", "Too Many Slots", $"A single manual booking can create at most {BookingLimits.MaxSlotsPerBooking} slots.");
+            }
+            else if (extraSlots.Count > 0)
+            {
+                for (var i = 0; i < extraSlots.Count; i++)
+                {
+                    var slotModel = BuildSlotModel(model, extraSlots[i]);
+                    slotModels.Add(slotModel);
+                    foreach (var error in await ValidateAdditionalSlotAsync(slotModel))
+                    {
+                        ModelState.AddModelError(string.Empty, $"Slot {i + 2}: {error}");
+                    }
+                }
+                for (var i = 1; i < slotModels.Count; i++)
+                {
+                    if (slotModels.Take(i).Any(x => x.BookingDate == slotModels[i].BookingDate && x.StartTime < slotModels[i].EndTime && slotModels[i].StartTime < x.EndTime))
+                    {
+                        ModelState.AddModelError(string.Empty, $"Slot {i + 1} overlaps another slot in this booking. Choose distinct times.");
+                    }
+                }
+            }
             if (!ModelState.IsValid) return View("Form", await AddFormOptionsAsync(model));
 
-            var booking = new Booking { BookingNumber = await _bookingNumberService.GenerateNextNumberAsync(), CreatedAt = DateTime.UtcNow, CreatedByUserId = CurrentUserId() };
+            var created = new List<Booking>();
             await using var dbTransaction = await _dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             try
             {
-                var recheck = await _validationService.CheckAvailabilityAsync(model.CourtId, model.BookingDate, model.StartTime, model.EndTime);
-                if (!recheck.IsAvailable)
+                for (var i = 0; i < slotModels.Count; i++)
                 {
-                    await dbTransaction.RollbackAsync();
-                    ModelState.AddModelError(nameof(model.StartTime), recheck.Message);
-                    TempData.SetToast("warning", "Slot No Longer Available", recheck.Message);
-                    return View("Form", await AddFormOptionsAsync(model));
+                    var slotModel = slotModels[i];
+                    var recheck = await _validationService.CheckAvailabilityAsync(slotModel.CourtId, slotModel.BookingDate, slotModel.StartTime, slotModel.EndTime);
+                    if (!recheck.IsAvailable)
+                    {
+                        await dbTransaction.RollbackAsync();
+                        var message = slotModels.Count > 1 ? $"Slot {i + 1}: {recheck.Message}" : recheck.Message;
+                        ModelState.AddModelError(nameof(model.StartTime), message);
+                        TempData.SetToast("warning", "Slot No Longer Available", message);
+                        return View("Form", await AddFormOptionsAsync(model));
+                    }
+
+                    var booking = new Booking { BookingNumber = await _bookingNumberService.GenerateNextNumberAsync(), CreatedAt = DateTime.UtcNow, CreatedByUserId = CurrentUserId() };
+                    await MapBookingAsync(slotModel, booking);
+                    _dbContext.Bookings.Add(booking);
+                    await _dbContext.SaveChangesAsync();
+                    await _invoiceService.EnsureManualBookingSalesRecordsAsync(booking.Id, CurrentUserId());
+                    await ApplyMembershipHoursIfNeededAsync(booking);
+                    created.Add(booking);
                 }
-                await MapBookingAsync(model, booking);
-                _dbContext.Bookings.Add(booking);
-                await _dbContext.SaveChangesAsync();
-                await _invoiceService.EnsureManualBookingSalesRecordsAsync(booking.Id, CurrentUserId());
-                await ApplyMembershipHoursIfNeededAsync(booking);
                 await dbTransaction.CommitAsync();
             }
             catch (Microsoft.EntityFrameworkCore.DbUpdateException)
@@ -321,7 +361,7 @@ namespace GameHub.Controllers
             catch (InvalidOperationException ex)
             {
                 await dbTransaction.RollbackAsync();
-                _logger.LogWarning(ex, "Financial records could not be created for manual booking {BookingId}.", booking.Id);
+                _logger.LogWarning(ex, "Financial records could not be created for manual booking.");
                 ModelState.AddModelError(string.Empty, ex.Message);
                 TempData.SetToast("error", "Booking Not Saved", ex.Message);
                 return View("Form", await AddFormOptionsAsync(model));
@@ -334,8 +374,8 @@ namespace GameHub.Controllers
                 TempData.SetToast("error", "Booking Not Saved", "The booking could not be created. Please try again.");
                 return View("Form", await AddFormOptionsAsync(model));
             }
-            TempData.SetToast("success", "Success", "Booking created successfully.");
-            return RedirectToAction(nameof(Details), new { id = booking.Id });
+            TempData.SetToast("success", "Success", created.Count > 1 ? $"{created.Count} bookings created successfully." : "Booking created successfully.");
+            return RedirectToAction(nameof(Details), new { id = created[0].Id });
         }
 
         [HttpGet]
@@ -1025,19 +1065,25 @@ namespace GameHub.Controllers
                 return RedirectToAction(nameof(Approvals));
             }
 
-            // Verify payment transaction status before proceeding
-            if (booking.PaymentTransaction == null)
+            // Verify payment transaction status before proceeding. A multi-slot checkout links
+            // the payment to the first booking only, so sibling bookings reach it via their receipt.
+            var paymentTransaction = booking.PaymentTransaction
+                ?? await _dbContext.PaymentReceipts.AsNoTracking()
+                    .Where(x => x.BookingId == booking.Id)
+                    .Select(x => x.PaymentTransaction)
+                    .FirstOrDefaultAsync();
+            if (paymentTransaction == null)
             {
                 _logger.LogWarning("ApproveBooking: Booking {BookingId} has no PaymentTransaction", id);
                 TempData.SetToast("error", "Payment Incomplete", "No payment transaction is linked to this booking.");
                 return RedirectToAction(nameof(Approvals));
             }
 
-            if (booking.PaymentTransaction.Status != PaymentTransactionStatus.Succeeded)
+            if (paymentTransaction.Status != PaymentTransactionStatus.Succeeded)
             {
                 _logger.LogWarning("ApproveBooking: Booking {BookingId} PaymentTransaction status is {Status}, expected Succeeded", 
-                    id, booking.PaymentTransaction.Status);
-                TempData.SetToast("error", "Payment Incomplete", $"Payment transaction status is '{booking.PaymentTransaction.Status.GetDisplayName()}'. Only successful payments can be approved.");
+                    id, paymentTransaction.Status);
+                TempData.SetToast("error", "Payment Incomplete", $"Payment transaction status is '{paymentTransaction.Status.GetDisplayName()}'. Only successful payments can be approved.");
                 return RedirectToAction(nameof(Approvals));
             }
 
@@ -1052,7 +1098,7 @@ namespace GameHub.Controllers
 
             if (booking.PaidAmount + 0.005m < booking.TotalAmount) // Allow 0.5 paisa rounding difference
             {
-                var currencySymbol = booking.PaymentTransaction?.CurrencySymbol ?? (await GetSettingsAsync()).CurrencySymbol ?? "Rs";
+                var currencySymbol = paymentTransaction.CurrencySymbol ?? (await GetSettingsAsync()).CurrencySymbol ?? "Rs";
                 _logger.LogWarning("ApproveBooking: Booking {BookingId} PaidAmount {PaidAmount} < TotalAmount {TotalAmount}", 
                     id, booking.PaidAmount, booking.TotalAmount);
                 TempData.SetToast("error", "Payment Incomplete", $"Paid amount ({currencySymbol} {booking.PaidAmount:N2}) is less than total amount ({currencySymbol} {booking.TotalAmount:N2}).");
@@ -1241,6 +1287,22 @@ namespace GameHub.Controllers
                     _logger.LogError(ex, "ApproveBooking: Unexpected error for booking {BookingId} (attempt {Attempt}/{MaxRetries})", id, attempt + 1, maxRetries + 1);
                     if (attempt < maxRetries)
                     {
+                        // A failed SaveChanges leaves the entities tracked; retrying with the
+                        // same context would re-insert the abandoned sales records and create
+                        // duplicates. Start the retry from clean, reloaded state.
+                        _dbContext.ChangeTracker.Clear();
+                        booking = await _dbContext.Bookings
+                            .Include(x => x.Customer)
+                            .Include(x => x.Court).ThenInclude(x => x.Facility)
+                            .Include(x => x.Sport)
+                            .Include(x => x.PaymentTransaction)
+                            .Include(x => x.CustomerMembership)
+                            .FirstOrDefaultAsync(x => x.Id == id && x.IsActive);
+                        if (booking == null)
+                        {
+                            TempData.SetToast("error", "Not Found", "Booking not found during retry.");
+                            return RedirectToAction(nameof(Approvals));
+                        }
                         await Task.Delay(50);
                         continue;
                     }
@@ -1290,8 +1352,14 @@ namespace GameHub.Controllers
             var settings = await GetSettingsAsync();
             var currency = settings.Currency;
 
-            // Check if payment was made and refund is needed
-            var paymentMade = booking.PaymentStatus == PaymentStatus.Paid && booking.PaidAmount > 0 && booking.PaymentTransaction != null;
+            // Check if payment was made and refund is needed. Sibling bookings in a
+            // multi-slot checkout carry the payment link on their receipt instead.
+            var paymentTransactionId = booking.PaymentTransactionId
+                ?? await _dbContext.PaymentReceipts.AsNoTracking()
+                    .Where(x => x.BookingId == booking.Id)
+                    .Select(x => (int?)x.PaymentTransactionId)
+                    .FirstOrDefaultAsync();
+            var paymentMade = booking.PaymentStatus == PaymentStatus.Paid && booking.PaidAmount > 0 && paymentTransactionId.HasValue;
             var refundableAmount = paymentMade ? await _refundService.GetRefundableAmountAsync(booking.Id) : 0;
 
             booking.Status = BookingStatus.Cancelled;
@@ -1355,13 +1423,13 @@ namespace GameHub.Controllers
 
             // Initiate refund if payment was made
             PaymentRefund? refund = null;
-            if (paymentMade && refundableAmount > 0 && booking.PaymentTransactionId.HasValue)
+            if (paymentMade && refundableAmount > 0 && paymentTransactionId.HasValue)
             {
                 try
                 {
                     refund = await _refundService.InitiateRefundAsync(
                         booking.Id,
-                        booking.PaymentTransactionId.Value,
+                        paymentTransactionId.Value,
                         booking.SalesOrderId.HasValue
                             ? (await _dbContext.Payments.FirstOrDefaultAsync(x => x.InvoiceId == booking.SalesOrder!.InvoiceId))?.Id
                             : null,
@@ -1775,6 +1843,65 @@ namespace GameHub.Controllers
 
             model.PriceSummary = price;
             model.CustomerMembershipId = await GetApplicableMembershipIdAsync(model.CustomerId, model.SportId, model.BookingDate, price.IsPeakRate);
+        }
+
+        /// <summary>
+        /// Copies the shared booking details onto an extra slot so it can be validated and
+        /// mapped exactly like the primary slot. Financial inputs apply to the primary slot only.
+        /// </summary>
+        private static BookingFormViewModel BuildSlotModel(BookingFormViewModel model, BookingSlotInput slot) => new()
+        {
+            CustomerId = model.CustomerId,
+            SportId = model.SportId,
+            FacilityId = model.FacilityId,
+            CourtId = model.CourtId,
+            BookingDate = slot.BookingDate,
+            StartTime = slot.StartTime,
+            EndTime = slot.StartTime.AddMinutes(slot.DurationMinutes),
+            DurationMinutes = slot.DurationMinutes,
+            PlayerCount = model.PlayerCount,
+            Source = model.Source,
+            Status = model.Status,
+            IsWalkIn = model.IsWalkIn,
+            CustomerNotes = model.CustomerNotes,
+            InternalNotes = model.InternalNotes,
+            SpecialRequest = model.SpecialRequest,
+            ReferenceNumber = model.ReferenceNumber,
+            CurrencySymbol = model.CurrencySymbol,
+            ArenaName = model.ArenaName
+        };
+
+        private async Task<List<string>> ValidateAdditionalSlotAsync(BookingFormViewModel slotModel)
+        {
+            var errors = new List<string>();
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var settings = await GetSettingsAsync();
+            var lastDate = today.AddDays(Math.Max(0, settings.AdvanceBookingDays));
+            if (slotModel.BookingDate < today || slotModel.BookingDate > lastDate)
+                errors.Add($"Date must be between {today:MMM dd, yyyy} and {lastDate:MMM dd, yyyy}.");
+            if (slotModel.EndTime <= slotModel.StartTime)
+                errors.Add("Select an available slot so the booking has a valid time range.");
+
+            var allowedDurations = await GetAllowedDurationsAsync(slotModel.CourtId);
+            if (slotModel.DurationMinutes <= 0 || (allowedDurations.Count > 0 && !allowedDurations.Contains(slotModel.DurationMinutes)))
+                errors.Add($"A {slotModel.DurationMinutes} minute booking is not available for this court.");
+
+            var result = await _validationService.ValidateBookingAsync(
+                slotModel.CustomerId, slotModel.SportId, slotModel.FacilityId, slotModel.CourtId,
+                slotModel.BookingDate, slotModel.StartTime, slotModel.EndTime,
+                slotModel.DurationMinutes, slotModel.PlayerCount, 0m,
+                slotModel.Source, slotModel.IsWalkIn);
+            if (!result.IsValid)
+            {
+                errors.AddRange(result.Errors);
+                errors.AddRange(result.FieldErrors.Values.Where(x => !result.Errors.Contains(x)));
+            }
+
+            var price = await CalculatePriceAsync(slotModel.CustomerId, slotModel.SportId, slotModel.CourtId, slotModel.BookingDate, slotModel.StartTime, slotModel.EndTime, slotModel.DurationMinutes, 0, 0);
+            if (!string.IsNullOrWhiteSpace(price.PricingError)) errors.Add(price.PricingError);
+            slotModel.PriceSummary = price;
+            slotModel.CustomerMembershipId = await GetApplicableMembershipIdAsync(slotModel.CustomerId, slotModel.SportId, slotModel.BookingDate, price.IsPeakRate);
+            return errors.Distinct().ToList();
         }
 
         /// <summary>

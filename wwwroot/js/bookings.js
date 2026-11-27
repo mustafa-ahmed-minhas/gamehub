@@ -140,69 +140,6 @@
         });
     });
 
-    const modal = document.querySelector('[data-booking-modal]');
-    let pendingForm = null;
-    document.querySelectorAll('[data-booking-action]').forEach((element) => {
-        element.addEventListener('click', (e) => {
-            e.preventDefault();
-            const form = element.closest('form');
-            if (!form) return;
-            pendingForm = form;
-            if (!modal) return;
-            modal.hidden = false;
-            modal.querySelector('[data-booking-modal-message]').textContent = element.dataset.message || 'Are you sure?';
-            const reason = modal.querySelector('[data-booking-modal-reason]');
-            reason.value = '';
-            reason.style.display = element.dataset.reason === 'true' ? 'block' : 'none';
-            const charCount = reason.dataset.charCount;
-            if (charCount) {
-                const counter = modal.querySelector('[data-char-counter]');
-                if (counter) counter.textContent = `${reason.value.length} / 10 characters minimum`;
-            }
-        });
-    });
-    document.querySelector('[data-booking-modal-close]')?.addEventListener('click', () => { if (modal) modal.hidden = true; pendingForm = null; });
-    
-    const reasonInput = modal?.querySelector('[data-booking-modal-reason]');
-    if (reasonInput) {
-        reasonInput.addEventListener('input', () => {
-            const counter = modal?.querySelector('[data-char-counter]');
-            if (counter) counter.textContent = `${reasonInput.value.length} / 10 characters minimum`;
-        });
-    }
-    
-    document.querySelector('[data-booking-modal-confirm]')?.addEventListener('click', async () => {
-        if (!pendingForm) return;
-        const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
-        const reason = modal?.querySelector('[data-booking-modal-reason]')?.value || '';
-        const requiresReason = pendingForm.dataset.reason === 'true';
-        
-        if (requiresReason && reason.trim().length < 10) {
-            const counter = modal?.querySelector('[data-char-counter]');
-            if (counter) {
-                counter.textContent = 'Minimum 10 characters required';
-                counter.style.color = '#9b2828';
-            }
-            reasonInput?.focus();
-            return;
-        }
-        
-        const formData = new FormData(pendingForm);
-        if (requiresReason) formData.set('reason', reason.trim());
-        
-        try {
-            const response = await fetch(pendingForm.action, { method: 'POST', headers: { 'RequestVerificationToken': token }, body: new URLSearchParams(formData) });
-            const result = await response.json();
-            window.GameHubToast?.show?.({ type: result.success ? 'success' : 'error', title: result.success ? 'Success' : 'Attention Required', message: result.message });
-            if (result.success) setTimeout(() => location.reload(), 650);
-        } catch {
-            window.GameHubToast?.show?.({ type: 'error', title: 'Something Went Wrong', message: 'Action failed.' });
-        } finally {
-            if (modal) modal.hidden = true;
-            pendingForm = null;
-        }
-    });
-
     document.querySelectorAll('[data-booking-form]').forEach((form) => {
         setupBookingForm(form);
     });
@@ -592,6 +529,9 @@
             if (summary.paidAmountMessage) setFieldError(form, 'PaidAmount', summary.paidAmountMessage);
         }
 
+        /* ---------------- additional slots (walk-in group) ---------------- */
+        setupAdditionalSlots(form);
+
         /* ---------------- submit guard ---------------- */
         form.addEventListener('submit', (event) => {
             const problems = [];
@@ -671,6 +611,64 @@
         } catch {
             panel.innerHTML = '<i class="bi bi-person-badge"></i><p>Customer details could not be loaded.</p>';
         }
+    }
+
+    function setupAdditionalSlots(form) {
+        const section = form.querySelector('[data-additional-slots]');
+        if (!section) return;
+
+        const list = section.querySelector('[data-additional-slot-list]');
+        const template = section.querySelector('[data-additional-slot-template]');
+        const addButton = section.querySelector('[data-add-slot]');
+        const status = section.querySelector('[data-additional-slot-status]');
+        const maxTotal = Number(section.dataset.maxSlots || 5);
+        if (!list || !template || !addButton) return;
+
+        const rows = () => Array.from(list.querySelectorAll('[data-additional-slot-row]'));
+        const totalSlots = () => 1 + rows().length;
+        const setStatus = (message) => {
+            if (!status) return;
+            status.textContent = message || '';
+        };
+        const reindex = () => {
+            rows().forEach((row, index) => {
+                row.querySelectorAll('[name]').forEach((input) => {
+                    input.name = input.name.replace(/AdditionalSlots\[\d+\]/, `AdditionalSlots[${index}]`);
+                });
+            });
+            addButton.setAttribute('aria-disabled', String(totalSlots() >= maxTotal));
+            addButton.classList.toggle('is-disabled', totalSlots() >= maxTotal);
+            setStatus(totalSlots() >= maxTotal
+                ? `Slot limit reached (${maxTotal} per booking request). Remove a slot to add another.`
+                : `${totalSlots()} of ${maxTotal} slots used.`);
+        };
+
+        addButton.addEventListener('click', () => {
+            if (totalSlots() >= maxTotal) {
+                showToast('warning', 'Slot Limit Reached', `A single booking request can include at most ${maxTotal} slots, including different dates.`);
+                reindex();
+                return;
+            }
+            const node = template.content.firstElementChild.cloneNode(true);
+            node.querySelectorAll('[name]').forEach((input) => {
+                input.name = input.name.replace('__index__', String(rows().length));
+            });
+            const dateField = node.querySelector('input[type="date"]');
+            const primaryDate = form.querySelector('[data-booking-date]')?.value;
+            if (dateField && primaryDate) dateField.value = primaryDate;
+            list.appendChild(node);
+            reindex();
+            node.querySelector('input, select, textarea')?.focus();
+        });
+
+        list.addEventListener('click', (event) => {
+            const remove = event.target.closest('[data-remove-slot]');
+            if (!remove) return;
+            remove.closest('[data-additional-slot-row]')?.remove();
+            reindex();
+        });
+
+        reindex();
     }
 
     function setFieldError(form, key, message) {

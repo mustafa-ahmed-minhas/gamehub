@@ -227,7 +227,15 @@ namespace GameHub.Services.Implementations
             if (booking.Status != BookingStatus.Confirmed)
                 throw new InvalidOperationException("Booking must be in Confirmed status.");
 
-            if (booking.PaymentTransaction == null || booking.PaymentTransaction.Status != PaymentTransactionStatus.Succeeded)
+            // Multi-slot checkouts link the payment to the first booking only; sibling
+            // bookings reach the same payment through their receipt.
+            var paymentTransaction = booking.PaymentTransaction
+                ?? await _dbContext.PaymentReceipts
+                    .Where(x => x.BookingId == booking.Id)
+                    .Select(x => x.PaymentTransaction)
+                    .FirstOrDefaultAsync();
+
+            if (paymentTransaction == null || paymentTransaction.Status != PaymentTransactionStatus.Succeeded)
                 throw new InvalidOperationException("Payment transaction not found or not succeeded.");
 
             // Check if already linked to a Sales Order
@@ -389,9 +397,9 @@ namespace GameHub.Services.Implementations
                 CustomerId = booking.CustomerId,
                 PaymentDate = DateOnly.FromDateTime(booking.PaidAt ?? now),
                 Amount = booking.PaidAmount,
-                PaymentMethod = MapPaymentMethod(booking.PaymentTransaction.PaymentMethod),
-                ReferenceNumber = booking.PaymentTransaction.GatewayReference ?? booking.PaymentTransaction.GatewayTransactionId,
-                Notes = $"Auto-recorded from online payment transaction {booking.PaymentTransaction.TransactionNumber} for booking {booking.BookingNumber}.",
+                PaymentMethod = MapPaymentMethod(paymentTransaction.PaymentMethod),
+                ReferenceNumber = paymentTransaction.GatewayReference ?? paymentTransaction.GatewayTransactionId,
+                Notes = $"Auto-recorded from online payment transaction {paymentTransaction.TransactionNumber} for booking {booking.BookingNumber}.",
                 ReceivedByUserId = approvedByUserId,
                 CreatedByUserId = approvedByUserId,
                 Currency = settings.Currency,

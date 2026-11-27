@@ -255,6 +255,12 @@
                             <span asp-validation-for="NextFollowUpAt" class="text-danger lead-field-error"></span>
                         </label>
                         <label class="lead-field lead-field-wide">
+                            <span class="lead-field-label">Follow-up Notes</span>
+                            <textarea asp-for="NextFollowUpNotes" rows="2" placeholder="What should the team follow up on?"></textarea>
+                            <span asp-validation-for="NextFollowUpNotes" class="text-danger lead-field-error"></span>
+                            <small class="lead-field-help">Saving a follow-up date automatically adds a pending follow-up activity.</small>
+                        </label>
+                        <label class="lead-field lead-field-wide">
                             <span class="lead-field-label">Tags</span>
                             <input asp-for="Tags" placeholder="corporate, weekend, follow-up" data-fv-rule="tags" />
                             <span asp-validation-for="Tags" class="text-danger lead-field-error"></span>

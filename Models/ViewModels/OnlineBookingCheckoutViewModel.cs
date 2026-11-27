@@ -1,5 +1,7 @@
 namespace GameHub.Models.ViewModels
 {
+    using GameHub.Models.Checkout;
+
     public class OnlineBookingCheckoutViewModel
     {
         public bool IsExpired { get; set; }
@@ -27,5 +29,6 @@ namespace GameHub.Models.ViewModels
         public bool IsPeakRate { get; set; }
         public DateTime ExpiresAtUtc { get; set; }
         public int SecondsRemaining { get; set; }
+        public List<OnlineBookingCheckoutSlot> Slots { get; set; } = new();
     }
 }

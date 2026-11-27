@@ -217,7 +217,17 @@
                 <p>@Model.SportName · @Model.BookingDate.ToString("MMM dd, yyyy")</p>
                 <div class="booking-summary-list">
                     <div><i class="bi bi-person"></i><span>Customer</span><strong>@Model.CustomerName</strong></div>
-                    <div><i class="bi bi-clock"></i><span>Time</span><strong>@Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</strong></div>
+                    @if (Model.Slots.Count > 1)
+                    {
+                        foreach (var slot in Model.Slots)
+                        {
+                            <div><i class="bi bi-clock"></i><span>@slot.BookingDate.ToString("MMM dd")</span><strong>@slot.StartTime.ToString("hh:mm tt") - @slot.EndTime.ToString("hh:mm tt")</strong></div>
+                        }
+                    }
+                    else
+                    {
+                        <div><i class="bi bi-clock"></i><span>Time</span><strong>@Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</strong></div>
+                    }
                     <div><i class="bi bi-people"></i><span>Players</span><strong>@Model.PlayerCount</strong></div>
                     <div><i class="bi bi-trophy"></i><span>Sport</span><strong>@Model.SportName</strong></div>
                 </div>

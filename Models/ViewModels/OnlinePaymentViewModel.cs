@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using GameHub.Helpers;
+using GameHub.Models.Checkout;
 using GameHub.Models.Enums;
 
 namespace GameHub.Models.ViewModels
@@ -40,6 +41,7 @@ namespace GameHub.Models.ViewModels
         public decimal TotalAmount { get; set; }
         public int SecondsRemaining { get; set; }
         public bool IsDevelopmentDemo { get; set; }
+        public List<OnlineBookingCheckoutSlot> Slots { get; set; } = new();
 
         public bool IsMembershipPayment { get; set; }
         public string PlanName { get; set; } = string.Empty;

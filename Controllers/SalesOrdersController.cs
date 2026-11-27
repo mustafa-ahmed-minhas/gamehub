@@ -145,7 +145,7 @@ namespace GameHub.Controllers
                 SourceType = "Direct",
                 Currency = settings.Currency,
                 CurrencySymbol = settings.CurrencySymbol ?? "Rs",
-                Items = new List<SalesOrderItemViewModel> { new() { LineNumber = 1, DisplayOrder = 1, Description = string.Empty } }
+                Items = new List<SalesOrderItemViewModel> { new() { LineNumber = 1, DisplayOrder = 1, Description = string.Empty, TaxPercentage = settings.TaxPercentage } }
             };
             return View("Form", await AddOptionsAsync(model));
         }

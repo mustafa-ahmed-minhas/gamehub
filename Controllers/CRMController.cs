@@ -175,6 +175,11 @@ namespace GameHub.Controllers
                 _dbContext.Leads.Add(lead);
                 await _dbContext.SaveChangesAsync();
                 await AddLeadActivityAsync(lead.Id, LeadActivityType.Note, "Lead created", "Lead was created manually.", null, true);
+                if (lead.NextFollowUpAt.HasValue && lead.NextFollowUpAt.Value >= DateTime.UtcNow)
+                {
+                    await EnsureLeadFollowUpAsync(lead, lead.NextFollowUpAt.Value, model.NextFollowUpNotes);
+                    await _dbContext.SaveChangesAsync();
+                }
             }
             catch (DbUpdateException exception)
             {
@@ -261,6 +266,11 @@ namespace GameHub.Controllers
             if (!lead.IsConverted && await _dbContext.LeadActivities.AnyAsync(x => x.LeadId == lead.Id && !x.IsCompleted && x.FollowUpDueAt != null))
             {
                 // Scheduled activities are the source of truth for the next pending follow-up.
+                lead.NextFollowUpAt = await EarliestPendingLeadFollowUpAsync(lead.Id);
+            }
+            if (lead.NextFollowUpAt.HasValue && lead.NextFollowUpAt.Value >= DateTime.UtcNow)
+            {
+                await EnsureLeadFollowUpAsync(lead, lead.NextFollowUpAt.Value, model.NextFollowUpNotes);
                 lead.NextFollowUpAt = await EarliestPendingLeadFollowUpAsync(lead.Id);
             }
             if (previousStatus != lead.Status) await AddLeadActivityAsync(lead.Id, LeadActivityType.StatusChange, "Status changed", $"{previousStatus.GetDisplayName()} to {lead.Status.GetDisplayName()}", null, true, save: false);
@@ -363,7 +373,7 @@ namespace GameHub.Controllers
         }
 
         [HttpPost, ValidateAntiForgeryToken]
-        public async Task<IActionResult> QualifyLead(int id, string qualificationNotes, string? returnUrl = null)
+        public async Task<IActionResult> QualifyLead(int id, string qualificationNotes, DateOnly? followUpDate = null, TimeOnly? followUpTime = null, string? followUpNotes = null, string? returnUrl = null)
         {
             if (!CanManageLeads()) return RedirectToAction("NotFound", "Error");
             var lead = await _dbContext.Leads.FirstOrDefaultAsync(x => x.Id == id);
@@ -382,6 +392,12 @@ namespace GameHub.Controllers
                 TempData.SetToast("warning", "Qualification Blocked", "Lead needs contact information and qualification notes.");
                 return RedirectAfterLeadAction(returnUrl, id);
             }
+            var followUpDueAt = CombineFollowUp(followUpDate, followUpTime);
+            if (followUpDueAt.HasValue && followUpDueAt.Value < DateTime.UtcNow)
+            {
+                TempData.SetToast("warning", "Follow-up Invalid", "The follow-up must be scheduled for now or later.");
+                return RedirectAfterLeadAction(returnUrl, id);
+            }
             lead.Status = LeadStatus.Qualified;
             lead.QualifiedAt = DateTime.UtcNow;
             lead.QualificationNotes = qualificationNotes.Trim();
@@ -392,6 +408,11 @@ namespace GameHub.Controllers
             lead.UpdatedAt = DateTime.UtcNow;
             lead.UpdatedByUserId = CurrentUserId();
             await AddLeadActivityAsync(id, LeadActivityType.Qualification, "Lead qualified", qualificationNotes.Trim(), null, true, save: false);
+            if (followUpDueAt.HasValue)
+            {
+                await EnsureLeadFollowUpAsync(lead, followUpDueAt.Value, followUpNotes);
+                lead.NextFollowUpAt = await EarliestPendingLeadFollowUpAsync(id);
+            }
             try
             {
                 await _dbContext.SaveChangesAsync();
@@ -485,6 +506,53 @@ namespace GameHub.Controllers
             }
             if (lead.IsWebsiteInquiry) await NotifyWebsiteInquiryReviewedAsync();
             TempData.SetToast("success", "Lead Reopened", "Lead returned to the active workflow as Contacted.");
+            return RedirectAfterLeadAction(returnUrl, id);
+        }
+
+        /// <summary>
+        /// Parks an active lead in Pending without going through qualification,
+        /// disqualification or reassignment. Disqualified and Lost leads must be
+        /// reopened to Contacted first, so they can never be moved straight here.
+        /// </summary>
+        [HttpPost, ValidateAntiForgeryToken]
+        public async Task<IActionResult> MarkLeadPending(int id, string? returnUrl = null)
+        {
+            if (!CanManageLeads()) return RedirectToAction("NotFound", "Error");
+            var lead = await _dbContext.Leads.FirstOrDefaultAsync(x => x.Id == id);
+            if (lead == null) return RedirectToAction("NotFound", "Error");
+            if (lead.IsConverted) { TempData.SetToast("warning", "Action Blocked", "A converted lead cannot be moved to Pending."); return RedirectAfterLeadAction(returnUrl, id); }
+            if (!lead.IsActive) { TempData.SetToast("warning", "Action Blocked", "Inactive leads cannot be moved to Pending."); return RedirectAfterLeadAction(returnUrl, id); }
+            if (lead.Status is LeadStatus.Disqualified or LeadStatus.Lost)
+            {
+                TempData.SetToast("warning", "Action Blocked", "Reopen this lead to Contacted before marking it Pending.");
+                return RedirectAfterLeadAction(returnUrl, id);
+            }
+            if (lead.Status == LeadStatus.Pending)
+            {
+                TempData.SetToast("info", "Already Pending", "This lead is already marked Pending.");
+                return RedirectAfterLeadAction(returnUrl, id);
+            }
+            if (!LeadStatusRules.CanTransition(lead.Status, LeadStatus.Pending))
+            {
+                TempData.SetToast("warning", "Action Blocked", $"A {lead.Status.GetDisplayName()} lead cannot move to Pending.");
+                return RedirectAfterLeadAction(returnUrl, id);
+            }
+            var previousStatus = lead.Status;
+            lead.Status = LeadStatus.Pending;
+            lead.UpdatedAt = DateTime.UtcNow;
+            lead.UpdatedByUserId = CurrentUserId();
+            await AddLeadActivityAsync(id, LeadActivityType.StatusChange, "Lead marked pending", $"{previousStatus.GetDisplayName()} to Pending. The lead is parked until the team resumes it.", null, true, save: false);
+            try
+            {
+                await _dbContext.SaveChangesAsync();
+            }
+            catch (DbUpdateException exception)
+            {
+                TempData.SetToast("error", "Save Failed", DescribeDbError(exception));
+                return RedirectAfterLeadAction(returnUrl, id);
+            }
+            if (lead.IsWebsiteInquiry) await NotifyWebsiteInquiryReviewedAsync();
+            TempData.SetToast("success", "Lead Pending", "Lead status updated to Pending.");
             return RedirectAfterLeadAction(returnUrl, id);
         }
 
@@ -707,6 +775,11 @@ namespace GameHub.Controllers
             {
                 _dbContext.OpportunityActivities.Add(new OpportunityActivity { OpportunityId = opportunity.Id, ActivityType = OpportunityActivityType.StageChange, Subject = "Stage changed", Description = $"{oldStage.GetDisplayName()} to {opportunity.Stage.GetDisplayName()}", ActivityDate = DateTime.UtcNow, CreatedAt = DateTime.UtcNow, CreatedByUserId = CurrentUserId(), IsCompleted = true });
             }
+            if (opportunity.NextFollowUpAt.HasValue && opportunity.NextFollowUpAt.Value >= DateTime.UtcNow)
+            {
+                await EnsureOpportunityFollowUpAsync(opportunity, opportunity.NextFollowUpAt.Value, model.NextFollowUpNotes);
+                opportunity.NextFollowUpAt = await EarliestPendingOpportunityFollowUpAsync(opportunity.Id);
+            }
             try
             {
                 await _dbContext.SaveChangesAsync();
@@ -870,7 +943,7 @@ namespace GameHub.Controllers
 
         private async Task AddDashboardAsync(CrmIndexViewModel model)
         {
-            var openStatuses = new[] { LeadStatus.New, LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Qualified };
+            var openStatuses = new[] { LeadStatus.New, LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Pending, LeadStatus.Qualified };
             var now = DateTime.UtcNow;
             var today = DateOnly.FromDateTime(now);
             var monthStart = new DateOnly(today.Year, today.Month, 1);
@@ -1056,6 +1129,7 @@ namespace GameHub.Controllers
             if (model.CourtId.HasValue && !await _dbContext.Courts.AnyAsync(x => x.Id == model.CourtId)) ModelState.AddModelError(nameof(model.CourtId), "Selected court no longer exists.");
             if (model.MembershipPlanId.HasValue && !await _dbContext.MembershipPlans.AnyAsync(x => x.Id == model.MembershipPlanId)) ModelState.AddModelError(nameof(model.MembershipPlanId), "Selected membership plan no longer exists.");
             if (model.ExpectedCloseDate < DateOnly.FromDateTime(DateTime.UtcNow)) ModelState.AddModelError(nameof(model.ExpectedCloseDate), "Expected close date cannot be in the past.");
+            if (model.NextFollowUpAt.HasValue && model.NextFollowUpAt.Value < DateTime.UtcNow) ModelState.AddModelError(nameof(model.NextFollowUpAt), "Next follow-up cannot be scheduled in the past.");
             if (model.ActualCloseDate.HasValue && model.ActualCloseDate.Value > DateOnly.FromDateTime(DateTime.UtcNow)) ModelState.AddModelError(nameof(model.ActualCloseDate), "Actual close date cannot be in the future.");
             if (model.Stage == OpportunityStage.Lost && string.IsNullOrWhiteSpace(model.LossReason)) ModelState.AddModelError(nameof(model.LossReason), "Loss reason is required when the stage is Lost.");
             // Every new opportunity enters the pipeline at Qualification; later
@@ -1086,10 +1160,10 @@ namespace GameHub.Controllers
 
         private void MapOpportunity(OpportunityFormViewModel model, Opportunity opportunity)
         {
-            opportunity.LeadId = model.LeadId; opportunity.CustomerId = model.CustomerId; opportunity.Name = model.Name; opportunity.Type = model.Type; opportunity.Stage = model.Stage; opportunity.ExpectedValue = model.ExpectedValue; opportunity.ProbabilityPercentage = model.ProbabilityPercentage; opportunity.ExpectedCloseDate = model.ExpectedCloseDate; opportunity.ActualCloseDate = model.ActualCloseDate; opportunity.SportId = model.SportId; opportunity.FacilityId = model.FacilityId; opportunity.CourtId = model.CourtId; opportunity.MembershipPlanId = model.MembershipPlanId; opportunity.AssignedToUserId = model.AssignedToUserId; opportunity.CustomerRequirement = model.CustomerRequirement; opportunity.ProposedSolution = model.ProposedSolution; opportunity.CompetitorInformation = model.CompetitorInformation; opportunity.LossReason = model.LossReason; opportunity.Tags = model.Tags; opportunity.IsActive = model.IsActive;
+            opportunity.LeadId = model.LeadId; opportunity.CustomerId = model.CustomerId; opportunity.Name = model.Name; opportunity.Type = model.Type; opportunity.Stage = model.Stage; opportunity.ExpectedValue = model.ExpectedValue; opportunity.ProbabilityPercentage = model.ProbabilityPercentage; opportunity.ExpectedCloseDate = model.ExpectedCloseDate; opportunity.ActualCloseDate = model.ActualCloseDate; opportunity.SportId = model.SportId; opportunity.FacilityId = model.FacilityId; opportunity.CourtId = model.CourtId; opportunity.MembershipPlanId = model.MembershipPlanId; opportunity.AssignedToUserId = model.AssignedToUserId; opportunity.CustomerRequirement = model.CustomerRequirement; opportunity.ProposedSolution = model.ProposedSolution; opportunity.CompetitorInformation = model.CompetitorInformation; opportunity.LossReason = model.LossReason; opportunity.Tags = model.Tags; opportunity.IsActive = model.IsActive; opportunity.NextFollowUpAt = model.NextFollowUpAt;
         }
 
-        private OpportunityFormViewModel MapOpportunityForm(Opportunity x) => new() { Id = x.Id, OpportunityNumber = x.OpportunityNumber, LeadId = x.LeadId, CustomerId = x.CustomerId, Name = x.Name, Type = x.Type, Stage = x.Stage, ExpectedValue = x.ExpectedValue, ProbabilityPercentage = x.ProbabilityPercentage, ExpectedCloseDate = x.ExpectedCloseDate, ActualCloseDate = x.ActualCloseDate, SportId = x.SportId, FacilityId = x.FacilityId, CourtId = x.CourtId, MembershipPlanId = x.MembershipPlanId, AssignedToUserId = x.AssignedToUserId, CustomerRequirement = x.CustomerRequirement, ProposedSolution = x.ProposedSolution, CompetitorInformation = x.CompetitorInformation, LossReason = x.LossReason, Tags = x.Tags, IsActive = x.IsActive };
+        private OpportunityFormViewModel MapOpportunityForm(Opportunity x) => new() { Id = x.Id, OpportunityNumber = x.OpportunityNumber, LeadId = x.LeadId, CustomerId = x.CustomerId, Name = x.Name, Type = x.Type, Stage = x.Stage, ExpectedValue = x.ExpectedValue, ProbabilityPercentage = x.ProbabilityPercentage, ExpectedCloseDate = x.ExpectedCloseDate, ActualCloseDate = x.ActualCloseDate, SportId = x.SportId, FacilityId = x.FacilityId, CourtId = x.CourtId, MembershipPlanId = x.MembershipPlanId, AssignedToUserId = x.AssignedToUserId, CustomerRequirement = x.CustomerRequirement, ProposedSolution = x.ProposedSolution, CompetitorInformation = x.CompetitorInformation, LossReason = x.LossReason, Tags = x.Tags, IsActive = x.IsActive, NextFollowUpAt = x.NextFollowUpAt };
 
         private async Task<LeadFormViewModel> AddLeadOptionsAsync(LeadFormViewModel model)
         {
@@ -1188,12 +1262,62 @@ namespace GameHub.Controllers
         }
 
         /// <summary>Earliest still-pending scheduled follow-up on a lead (null when nothing is pending).</summary>
-        private async Task<DateTime?> EarliestPendingLeadFollowUpAsync(int leadId) =>
-            await _dbContext.LeadActivities.Where(x => x.LeadId == leadId && !x.IsCompleted && x.FollowUpDueAt != null).OrderBy(x => x.FollowUpDueAt).Select(x => x.FollowUpDueAt).FirstOrDefaultAsync();
+        private async Task<DateTime?> EarliestPendingLeadFollowUpAsync(int leadId)
+        {
+            var stored = await _dbContext.LeadActivities
+                .Where(x => x.LeadId == leadId && !x.IsCompleted && x.FollowUpDueAt != null)
+                .Select(x => x.FollowUpDueAt)
+                .ToListAsync();
+            // A follow-up scheduled in this request is still tracked in memory, not in the database yet.
+            var pending = stored.Concat(_dbContext.LeadActivities.Local
+                .Where(x => x.LeadId == leadId && !x.IsCompleted && x.FollowUpDueAt != null)
+                .Select(x => x.FollowUpDueAt));
+            return pending.Min();
+        }
 
         /// <summary>Earliest still-pending scheduled follow-up on an opportunity (null when nothing is pending).</summary>
-        private async Task<DateTime?> EarliestPendingOpportunityFollowUpAsync(int opportunityId) =>
-            await _dbContext.OpportunityActivities.Where(x => x.OpportunityId == opportunityId && !x.IsCompleted && x.FollowUpDueAt != null).OrderBy(x => x.FollowUpDueAt).Select(x => x.FollowUpDueAt).FirstOrDefaultAsync();
+        private async Task<DateTime?> EarliestPendingOpportunityFollowUpAsync(int opportunityId)
+        {
+            var stored = await _dbContext.OpportunityActivities
+                .Where(x => x.OpportunityId == opportunityId && !x.IsCompleted && x.FollowUpDueAt != null)
+                .Select(x => x.FollowUpDueAt)
+                .ToListAsync();
+            var pending = stored.Concat(_dbContext.OpportunityActivities.Local
+                .Where(x => x.OpportunityId == opportunityId && !x.IsCompleted && x.FollowUpDueAt != null)
+                .Select(x => x.FollowUpDueAt));
+            return pending.Min();
+        }
+
+        private static DateTime? CombineFollowUp(DateOnly? date, TimeOnly? time) =>
+            date.HasValue ? date.Value.ToDateTime(time ?? new TimeOnly(9, 0)) : null;
+
+        /// <summary>
+        /// Creates the follow-up activity captured alongside qualification. Existing
+        /// pending activities (manual or automatic) are never duplicated, so
+        /// re-qualifying a lead with the same due date is safe.
+        /// </summary>
+        private async Task EnsureLeadFollowUpAsync(Lead lead, DateTime dueAt, string? notes)
+        {
+            var exists = await _dbContext.LeadActivities.AnyAsync(x =>
+                x.LeadId == lead.Id && x.ActivityType == LeadActivityType.FollowUp && !x.IsCompleted && x.FollowUpDueAt == dueAt);
+            if (exists) return;
+
+            await AddLeadActivityAsync(lead.Id, LeadActivityType.FollowUp, "Follow-up scheduled",
+                string.IsNullOrWhiteSpace(notes) ? "Follow-up scheduled during lead qualification." : notes.Trim(),
+                dueAt, false, save: false);
+        }
+
+        /// <summary>Same automatic follow-up rule for opportunity forms.</summary>
+        private async Task EnsureOpportunityFollowUpAsync(Opportunity opportunity, DateTime dueAt, string? notes)
+        {
+            var exists = await _dbContext.OpportunityActivities.AnyAsync(x =>
+                x.OpportunityId == opportunity.Id && x.ActivityType == OpportunityActivityType.FollowUp && !x.IsCompleted && x.FollowUpDueAt == dueAt);
+            if (exists) return;
+
+            await AddOpportunityActivityAsync(opportunity.Id, OpportunityActivityType.FollowUp, "Follow-up scheduled",
+                string.IsNullOrWhiteSpace(notes) ? "Follow-up scheduled on the opportunity." : notes.Trim(),
+                dueAt, false, save: false);
+        }
 
         private async Task<string> GenerateLeadNumberAsync() => await GenerateNumberAsync((await GetSettingsAsync()).LeadPrefix, _dbContext.Leads.Select(x => x.LeadNumber));
         private async Task<string> GenerateOpportunityNumberAsync() => await GenerateNumberAsync((await GetSettingsAsync()).OpportunityPrefix, _dbContext.Opportunities.Select(x => x.OpportunityNumber));
@@ -1275,8 +1399,8 @@ namespace GameHub.Controllers
         private static string? Clean(string? value) => LeadInquiryRules.Clean(value);
         private static string? NormalizeEmail(string? value) => LeadInquiryRules.NormalizeEmail(value);
         private static string? NormalizePhone(string? value) => LeadInquiryRules.NormalizePhone(value);
-        private static void NormalizeLead(LeadFormViewModel model) { model.CustomerName = model.CustomerName.Trim(); model.Email = NormalizeEmail(model.Email); model.Phone = NormalizePhone(model.Phone); model.WhatsAppNumber = NormalizePhone(model.WhatsAppNumber); model.OrganizationName = Clean(model.OrganizationName); model.InquirySubject = Clean(model.InquirySubject); model.InquiryDetails = Clean(model.InquiryDetails); model.QualificationNotes = Clean(model.QualificationNotes); model.DisqualificationReason = Clean(model.DisqualificationReason); model.InternalNotes = Clean(model.InternalNotes); model.Tags = Clean(model.Tags); }
-        private static void NormalizeOpportunity(OpportunityFormViewModel model) { model.Name = model.Name.Trim(); model.CustomerRequirement = Clean(model.CustomerRequirement); model.ProposedSolution = Clean(model.ProposedSolution); model.CompetitorInformation = Clean(model.CompetitorInformation); model.LossReason = Clean(model.LossReason); model.Tags = Clean(model.Tags); if (model.ProbabilityPercentage == 0 && model.Stage != OpportunityStage.Lost) model.ProbabilityPercentage = StageProbability(model.Stage); }
+        private static void NormalizeLead(LeadFormViewModel model) { model.CustomerName = model.CustomerName.Trim(); model.Email = NormalizeEmail(model.Email); model.Phone = NormalizePhone(model.Phone); model.WhatsAppNumber = NormalizePhone(model.WhatsAppNumber); model.OrganizationName = Clean(model.OrganizationName); model.InquirySubject = Clean(model.InquirySubject); model.InquiryDetails = Clean(model.InquiryDetails); model.QualificationNotes = Clean(model.QualificationNotes); model.DisqualificationReason = Clean(model.DisqualificationReason); model.InternalNotes = Clean(model.InternalNotes); model.Tags = Clean(model.Tags); model.NextFollowUpNotes = Clean(model.NextFollowUpNotes); }
+        private static void NormalizeOpportunity(OpportunityFormViewModel model) { model.Name = model.Name.Trim(); model.CustomerRequirement = Clean(model.CustomerRequirement); model.ProposedSolution = Clean(model.ProposedSolution); model.CompetitorInformation = Clean(model.CompetitorInformation); model.LossReason = Clean(model.LossReason); model.Tags = Clean(model.Tags); model.NextFollowUpNotes = Clean(model.NextFollowUpNotes); if (model.ProbabilityPercentage == 0 && model.Stage != OpportunityStage.Lost) model.ProbabilityPercentage = StageProbability(model.Stage); }
         private static OpportunityType MapOpportunityType(LeadServiceInterest interest) => interest switch { LeadServiceInterest.Membership => OpportunityType.Membership, LeadServiceInterest.CorporateBooking => OpportunityType.CorporatePackage, LeadServiceInterest.Tournament => OpportunityType.Tournament, LeadServiceInterest.Event => OpportunityType.Event, LeadServiceInterest.Coaching => OpportunityType.Coaching, _ => OpportunityType.CourtBooking };
         private static int StageProbability(OpportunityStage stage) => OpportunityStageRules.DefaultProbability(stage);
         private static void ApplyStageRules(Opportunity opportunity) { if (opportunity.Stage == OpportunityStage.Won) { opportunity.ProbabilityPercentage = 100; opportunity.WonAt ??= DateTime.UtcNow; opportunity.ActualCloseDate ??= DateOnly.FromDateTime(DateTime.UtcNow); } if (opportunity.Stage == OpportunityStage.Lost) { opportunity.ProbabilityPercentage = 0; opportunity.LostAt ??= DateTime.UtcNow; opportunity.ActualCloseDate ??= DateOnly.FromDateTime(DateTime.UtcNow); } }
@@ -1373,6 +1497,11 @@ namespace GameHub.Controllers
                 CreatedByUserId = CurrentUserId(),
                 IsCompleted = true
             });
+            if (opportunity.NextFollowUpAt.HasValue && opportunity.NextFollowUpAt.Value >= DateTime.UtcNow)
+            {
+                await EnsureOpportunityFollowUpAsync(opportunity, opportunity.NextFollowUpAt.Value, model.NextFollowUpNotes);
+                opportunity.NextFollowUpAt = await EarliestPendingOpportunityFollowUpAsync(opportunity.Id);
+            }
             await _dbContext.SaveChangesAsync();
             await transaction.CommitAsync();
             return opportunity;

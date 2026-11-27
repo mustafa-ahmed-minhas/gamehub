@@ -15,10 +15,11 @@ namespace GameHub.Helpers
     {
         private static readonly Dictionary<LeadStatus, LeadStatus[]> Transitions = new()
         {
-            [LeadStatus.New] = new[] { LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Qualified, LeadStatus.Disqualified },
-            [LeadStatus.Contacted] = new[] { LeadStatus.FollowUp, LeadStatus.Qualified, LeadStatus.Disqualified },
-            [LeadStatus.FollowUp] = new[] { LeadStatus.Contacted, LeadStatus.Qualified, LeadStatus.Disqualified },
-            [LeadStatus.Qualified] = new[] { LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Disqualified },
+            [LeadStatus.New] = new[] { LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Qualified, LeadStatus.Disqualified, LeadStatus.Pending },
+            [LeadStatus.Contacted] = new[] { LeadStatus.FollowUp, LeadStatus.Qualified, LeadStatus.Disqualified, LeadStatus.Pending },
+            [LeadStatus.FollowUp] = new[] { LeadStatus.Contacted, LeadStatus.Qualified, LeadStatus.Disqualified, LeadStatus.Pending },
+            [LeadStatus.Qualified] = new[] { LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Disqualified, LeadStatus.Pending },
+            [LeadStatus.Pending] = new[] { LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Qualified, LeadStatus.Disqualified },
             [LeadStatus.Disqualified] = new[] { LeadStatus.Contacted },
             [LeadStatus.Lost] = new[] { LeadStatus.Contacted },
             [LeadStatus.Converted] = Array.Empty<LeadStatus>()

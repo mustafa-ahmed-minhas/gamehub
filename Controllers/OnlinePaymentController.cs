@@ -161,8 +161,13 @@ namespace GameHub.Controllers
         {
             var transaction = await LoadCustomerTransactionDetailsAsync(id);
             if (transaction == null || transaction.BookingId == null) return RedirectToAction("NotFound", "Error");
-            var receipt = await _dbContext.PaymentReceipts.AsNoTracking().FirstOrDefaultAsync(x => x.PaymentTransactionId == transaction.Id);
-            ViewBag.ReceiptNumber = receipt?.ReceiptNumber;
+            var receipts = await _dbContext.PaymentReceipts.AsNoTracking()
+                .Include(x => x.Booking)
+                .Where(x => x.PaymentTransactionId == transaction.Id)
+                .OrderBy(x => x.Id)
+                .ToListAsync();
+            ViewBag.ReceiptNumber = receipts.FirstOrDefault()?.ReceiptNumber;
+            ViewBag.Receipts = receipts;
             return View(transaction);
         }
 
@@ -617,134 +622,167 @@ namespace GameHub.Controllers
                 var settings = await GetSettingsAsync();
                 if (court == null || !court.IsActive || !court.Sport.IsActive || !court.Facility.IsActive || court.Status is CourtStatus.Closed or CourtStatus.Maintenance) return (false, "Court is no longer available.");
 
-                var available = await _validationService.CheckAvailabilityAsync(checkout.CourtId, checkout.BookingDate, checkout.StartTime, checkout.EndTime);
-                if (!available.IsAvailable)
+                var slots = checkout.Slots.Count > 0
+                    ? checkout.Slots
+                    : new List<OnlineBookingCheckoutSlot>
+                    {
+                        new()
+                        {
+                            BookingDate = checkout.BookingDate, StartTime = checkout.StartTime, EndTime = checkout.EndTime,
+                            DurationMinutes = checkout.DurationMinutes, CustomerMembershipId = checkout.CustomerMembershipId,
+                            BaseAmount = checkout.BaseAmount, MembershipDiscountAmount = checkout.MembershipDiscountAmount,
+                            TaxAmount = checkout.TaxAmount, TotalAmount = checkout.TotalAmount, IsPeakRate = checkout.IsPeakRate
+                        }
+                    };
+                if (slots.Count > OnlineBookingController.MaxSlotsPerBooking) return (false, "Checkout contains too many slots. Please start a new booking.");
+
+                // Every slot is rechecked inside the serializable transaction, and the slots must
+                // not overlap each other either.
+                for (var i = 0; i < slots.Count; i++)
                 {
-                    return (false, "This time slot became unavailable before confirmation. Your test payment has been reversed. Please select another slot.");
+                    var slot = slots[i];
+                    var available = await _validationService.CheckAvailabilityAsync(checkout.CourtId, slot.BookingDate, slot.StartTime, slot.EndTime);
+                    if (!available.IsAvailable)
+                    {
+                        return (false, "This time slot became unavailable before confirmation. Your test payment has been reversed. Please select another slot.");
+                    }
+                    if (slots.Take(i).Any(previous => previous.BookingDate == slot.BookingDate && previous.StartTime < slot.EndTime && slot.StartTime < previous.EndTime))
+                    {
+                        return (false, "The checkout contains overlapping time slots. Your test payment has been reversed. Please select distinct slots.");
+                    }
                 }
 
-            if (Math.Round(transaction.Amount, 2) != Math.Round(checkout.TotalAmount, 2)) return (false, "Payment amount mismatch. Please contact support.");
+                var slotTotal = Math.Round(slots.Sum(x => x.TotalAmount), 2);
+                if (Math.Round(transaction.Amount, 2) != Math.Round(checkout.TotalAmount, 2) || Math.Round(transaction.Amount, 2) != slotTotal) return (false, "Payment amount mismatch. Please contact support.");
 
-            var booking = new Booking
-            {
-                BookingNumber = await GenerateBookingNumberAsync(settings),
-                CustomerId = checkout.CustomerId,
-                SportId = checkout.SportId,
-                FacilityId = checkout.FacilityId,
-                CourtId = checkout.CourtId,
-                CustomerMembershipId = checkout.CustomerMembershipId,
-                BookingDate = checkout.BookingDate,
-                StartTime = checkout.StartTime,
-                EndTime = checkout.EndTime,
-                DurationMinutes = checkout.DurationMinutes,
-                PlayerCount = checkout.PlayerCount,
-                Source = BookingSource.Website,
-                Status = BookingStatus.PendingApproval,
-                PaymentStatus = PaymentStatus.Paid,
-                BaseAmount = checkout.BaseAmount,
-                MembershipDiscountAmount = checkout.MembershipDiscountAmount,
-                ManualDiscountAmount = 0,
-                TaxAmount = checkout.TaxAmount,
-                TotalAmount = checkout.TotalAmount,
-                PaidAmount = checkout.TotalAmount,
-                BalanceAmount = 0,
-                CustomerNotes = checkout.CustomerNotes,
-                SpecialRequest = checkout.SpecialRequest,
-                IsPeakRate = checkout.IsPeakRate,
-                IsMemberBooking = checkout.CustomerMembershipId.HasValue && checkout.MembershipDiscountAmount > 0,
-                MembershipHoursApplied = false,
-                IsActive = true,
-                CreatedAt = DateTime.UtcNow,
-                PaidAt = DateTime.UtcNow,
-                PaymentReference = transaction.GatewayReference,
-                WebsiteCheckoutToken = checkout.CheckoutToken,
-                PaymentTransactionId = transaction.Id,
-                CustomerReminderEnabled = settings.EnableCustomerBookingReminders
-            };
-            _dbContext.Bookings.Add(booking);
-            await _dbContext.SaveChangesAsync();
-
-            await _bookingApprovalNotifier.BroadcastNewPendingAsync(booking);
-
-            transaction.BookingId = booking.Id;
-            transaction.UpdatedAt = DateTime.UtcNow;
-
-            if (booking.CustomerMembershipId.HasValue)
-            {
-                var membership = await _dbContext.CustomerMemberships.FirstOrDefaultAsync(x => x.Id == booking.CustomerMembershipId.Value);
-                if (membership != null && !booking.MembershipHoursApplied)
+                Booking? firstBooking = null;
+                foreach (var slot in slots)
                 {
-                    membership.UsedBookingHours += Math.Max(1, (int)Math.Ceiling(booking.DurationMinutes / 60m));
-                    membership.UpdatedAt = DateTime.UtcNow;
-                    booking.MembershipHoursApplied = true;
+                    var booking = new Booking
+                    {
+                        BookingNumber = await GenerateBookingNumberAsync(settings),
+                        CustomerId = checkout.CustomerId,
+                        SportId = checkout.SportId,
+                        FacilityId = checkout.FacilityId,
+                        CourtId = checkout.CourtId,
+                        CustomerMembershipId = slot.CustomerMembershipId,
+                        BookingDate = slot.BookingDate,
+                        StartTime = slot.StartTime,
+                        EndTime = slot.EndTime,
+                        DurationMinutes = slot.DurationMinutes,
+                        PlayerCount = checkout.PlayerCount,
+                        Source = BookingSource.Website,
+                        Status = BookingStatus.PendingApproval,
+                        PaymentStatus = PaymentStatus.Paid,
+                        BaseAmount = slot.BaseAmount,
+                        MembershipDiscountAmount = slot.MembershipDiscountAmount,
+                        ManualDiscountAmount = 0,
+                        TaxAmount = slot.TaxAmount,
+                        TotalAmount = slot.TotalAmount,
+                        PaidAmount = slot.TotalAmount,
+                        BalanceAmount = 0,
+                        CustomerNotes = checkout.CustomerNotes,
+                        SpecialRequest = checkout.SpecialRequest,
+                        IsPeakRate = slot.IsPeakRate,
+                        IsMemberBooking = slot.CustomerMembershipId.HasValue && slot.MembershipDiscountAmount > 0,
+                        MembershipHoursApplied = false,
+                        IsActive = true,
+                        CreatedAt = DateTime.UtcNow,
+                        PaidAt = DateTime.UtcNow,
+                        PaymentReference = transaction.GatewayReference,
+                        WebsiteCheckoutToken = checkout.CheckoutToken,
+                        // The payment transaction links to the first booking only: the schema keeps a
+                        // filtered unique index on Booking.PaymentTransactionId. The remaining bookings
+                        // are tied to the same payment through their BookingInvoice/PaymentReceipt rows.
+                        PaymentTransactionId = firstBooking == null ? transaction.Id : null,
+                        CustomerReminderEnabled = settings.EnableCustomerBookingReminders
+                    };
+                    _dbContext.Bookings.Add(booking);
+                    await _dbContext.SaveChangesAsync();
+                    firstBooking ??= booking;
+
+                    await _bookingApprovalNotifier.BroadcastNewPendingAsync(booking);
+
+                    if (booking.CustomerMembershipId.HasValue)
+                    {
+                        var membership = await _dbContext.CustomerMemberships.FirstOrDefaultAsync(x => x.Id == booking.CustomerMembershipId.Value);
+                        if (membership != null && !booking.MembershipHoursApplied)
+                        {
+                            membership.UsedBookingHours += Math.Max(1, (int)Math.Ceiling(booking.DurationMinutes / 60m));
+                            membership.UpdatedAt = DateTime.UtcNow;
+                            booking.MembershipHoursApplied = true;
+                        }
+                    }
+
+                    var invoice = new BookingInvoice
+                    {
+                        InvoiceNumber = await GenerateInvoiceNumberAsync(settings),
+                        BookingId = booking.Id,
+                        CustomerId = customer.Id,
+                        InvoiceDate = DateTime.UtcNow,
+                        Subtotal = booking.BaseAmount,
+                        DiscountAmount = booking.MembershipDiscountAmount,
+                        TaxAmount = booking.TaxAmount,
+                        TotalAmount = booking.TotalAmount,
+                        PaidAmount = booking.PaidAmount,
+                        BalanceAmount = 0,
+                        Currency = settings.Currency,
+                        CurrencySymbol = settings.CurrencySymbol ?? "Rs",
+                        ArenaName = settings.ArenaName,
+                        ArenaPhone = settings.Phone,
+                        ArenaEmail = settings.Email,
+                        ArenaAddress = settings.Address,
+                        CustomerName = customer.FullName,
+                        CustomerEmail = customer.Email ?? "",
+                        CustomerPhone = customer.PrimaryPhone,
+                        BookingNumber = booking.BookingNumber,
+                        CourtName = court.Name,
+                        SportName = court.Sport.Name,
+                        BookingDate = booking.BookingDate,
+                        StartTime = booking.StartTime,
+                        EndTime = booking.EndTime,
+                        IsPaid = true,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _dbContext.BookingInvoices.Add(invoice);
+
+                    var receipt = new PaymentReceipt
+                    {
+                        ReceiptNumber = await GenerateReceiptNumberAsync(settings),
+                        PaymentTransactionId = transaction.Id,
+                        BookingId = booking.Id,
+                        CustomerId = customer.Id,
+                        ReceiptDate = DateTime.UtcNow,
+                        AmountPaid = booking.TotalAmount,
+                        PaymentMethod = transaction.PaymentMethod,
+                        PaymentReference = transaction.GatewayReference ?? transaction.GatewayTransactionId,
+                        Currency = settings.Currency,
+                        CurrencySymbol = settings.CurrencySymbol ?? "Rs",
+                        CustomerName = customer.FullName,
+                        BookingNumber = booking.BookingNumber,
+                        ArenaName = settings.ArenaName,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _dbContext.PaymentReceipts.Add(receipt);
+
+                    _dbContext.CustomerNotifications.AddRange(
+                        Notification(customer.Id, booking.Id, CustomerNotificationType.BookingConfirmed, "Booking Pending Approval", $"Your booking {booking.BookingNumber} is pending approval. You will be notified once it is confirmed.", $"/MyBookings/Details/{booking.Id}"),
+                        Notification(customer.Id, booking.Id, CustomerNotificationType.PaymentSuccessful, "Payment Successful", $"Payment of {booking.TotalAmount:N0} was received.", $"/MyBookings/Receipt/{booking.Id}"));
+
+                    if (settings.EnableCustomerBookingReminders)
+                    {
+                        AddReminder(booking, BookingReminderType.TwentyFourHoursBefore, settings.FirstReminderHoursBefore);
+                        AddReminder(booking, BookingReminderType.ThreeHoursBefore, settings.SecondReminderHoursBefore);
+                    }
                 }
-            }
 
-            var invoice = new BookingInvoice
-            {
-                InvoiceNumber = await GenerateInvoiceNumberAsync(settings),
-                BookingId = booking.Id,
-                CustomerId = customer.Id,
-                InvoiceDate = DateTime.UtcNow,
-                Subtotal = booking.BaseAmount,
-                DiscountAmount = booking.MembershipDiscountAmount,
-                TaxAmount = booking.TaxAmount,
-                TotalAmount = booking.TotalAmount,
-                PaidAmount = booking.PaidAmount,
-                BalanceAmount = 0,
-                Currency = settings.Currency,
-                CurrencySymbol = settings.CurrencySymbol ?? "Rs",
-                ArenaName = settings.ArenaName,
-                ArenaPhone = settings.Phone,
-                ArenaEmail = settings.Email,
-                ArenaAddress = settings.Address,
-                CustomerName = customer.FullName,
-                CustomerEmail = customer.Email ?? "",
-                CustomerPhone = customer.PrimaryPhone,
-                BookingNumber = booking.BookingNumber,
-                CourtName = court.Name,
-                SportName = court.Sport.Name,
-                BookingDate = booking.BookingDate,
-                StartTime = booking.StartTime,
-                EndTime = booking.EndTime,
-                IsPaid = true,
-                CreatedAt = DateTime.UtcNow
-            };
-            _dbContext.BookingInvoices.Add(invoice);
+                transaction.BookingId = firstBooking!.Id;
+                transaction.UpdatedAt = DateTime.UtcNow;
 
-            var receipt = new PaymentReceipt
-            {
-                ReceiptNumber = await GenerateReceiptNumberAsync(settings),
-                PaymentTransactionId = transaction.Id,
-                BookingId = booking.Id,
-                CustomerId = customer.Id,
-                ReceiptDate = DateTime.UtcNow,
-                AmountPaid = booking.TotalAmount,
-                PaymentMethod = transaction.PaymentMethod,
-                PaymentReference = transaction.GatewayReference ?? transaction.GatewayTransactionId,
-                Currency = settings.Currency,
-                CurrencySymbol = settings.CurrencySymbol ?? "Rs",
-                CustomerName = customer.FullName,
-                BookingNumber = booking.BookingNumber,
-                ArenaName = settings.ArenaName,
-                CreatedAt = DateTime.UtcNow
-            };
-            _dbContext.PaymentReceipts.Add(receipt);
-
-            _dbContext.CustomerNotifications.AddRange(
-                Notification(customer.Id, booking.Id, CustomerNotificationType.BookingConfirmed, "Booking Pending Approval", $"Your booking {booking.BookingNumber} is pending approval. You will be notified once it is confirmed.", $"/MyBookings/Details/{booking.Id}"),
-                Notification(customer.Id, booking.Id, CustomerNotificationType.PaymentSuccessful, "Payment Successful", $"Payment of {booking.TotalAmount:N0} was received.", $"/MyBookings/Receipt/{booking.Id}"));
-
-            if (settings.EnableCustomerBookingReminders)
-            {
-                AddReminder(booking, BookingReminderType.TwentyFourHoursBefore, settings.FirstReminderHoursBefore);
-                AddReminder(booking, BookingReminderType.ThreeHoursBefore, settings.SecondReminderHoursBefore);
-            }
-
-            await _dbContext.SaveChangesAsync();
-            await dbTransaction.CommitAsync();
-            ClearCheckoutSession();
-            return (true, "Booking confirmed.");
+                await _dbContext.SaveChangesAsync();
+                await dbTransaction.CommitAsync();
+                ClearCheckoutSession();
+                return (true, slots.Count > 1 ? $"{slots.Count} bookings confirmed." : "Booking confirmed.");
             }
             catch (Microsoft.EntityFrameworkCore.DbUpdateException)
             {
@@ -776,7 +814,8 @@ namespace GameHub.Controllers
             TaxAmount = checkout.TaxAmount,
             TotalAmount = checkout.TotalAmount,
             SecondsRemaining = Math.Max(0, (int)(checkout.ExpiresAtUtc - DateTime.UtcNow).TotalSeconds),
-            IsDevelopmentDemo = _environment.IsDevelopment()
+            IsDevelopmentDemo = _environment.IsDevelopment(),
+            Slots = checkout.Slots
         };
 
         private async Task<(bool Valid, Customer? Customer, OnlineBookingCheckoutSession? Checkout)> LoadPaymentContextAsync()

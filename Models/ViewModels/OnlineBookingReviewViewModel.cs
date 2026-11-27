@@ -8,14 +8,18 @@ namespace GameHub.Models.ViewModels
         [Required]
         public int CourtId { get; set; }
 
-        [Required]
         public DateOnly BookingDate { get; set; }
 
-        [Required]
         public string StartTime { get; set; } = string.Empty;
 
-        [Required]
         public int DurationMinutes { get; set; }
+
+        /// <summary>
+        /// Slots selected in the booking cart (max 5, optionally across dates). When empty
+        /// the single BookingDate/StartTime/DurationMinutes fields above are used, which
+        /// keeps older single-slot clients working.
+        /// </summary>
+        public List<OnlineBookingSlotInput> Slots { get; set; } = new();
 
         [Range(1, 500)]
         public int PlayerCount { get; set; } = 1;

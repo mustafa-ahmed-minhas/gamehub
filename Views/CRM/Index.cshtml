@@ -118,7 +118,7 @@
                     <article class="crm-card crm-insight-card">
                         <header><div><h2>Lead Funnel</h2><span>Stage movement</span></div><i class="bi bi-funnel"></i></header>
                         <div class="crm-funnel">
-                            @foreach (var status in new[] { LeadStatus.New, LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Qualified, LeadStatus.Converted, LeadStatus.Lost, LeadStatus.Disqualified })
+                            @foreach (var status in new[] { LeadStatus.New, LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Pending, LeadStatus.Qualified, LeadStatus.Converted, LeadStatus.Lost, LeadStatus.Disqualified })
                             {
                                 var count = Model.LeadFunnel.TryGetValue(status, out var value) ? value : 0;
                                 <div><span>@status.GetDisplayName()</span><strong>@count</strong><em style="width:@Math.Min(100, count * 16)%"></em></div>

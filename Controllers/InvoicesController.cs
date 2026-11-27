@@ -31,7 +31,7 @@ namespace GameHub.Controllers
             return View(new InvoiceIndexViewModel { Items = items, Search = search, SourceType = sourceType, Status = status, CurrentPage = page, PageSize = pageSize, TotalRecords = total, TotalPages = pages, SortBy = sortBy, CanCreate = CanCreate() });
         }
 
-        [HttpGet("Invoices/CreateDirect")] public async Task<IActionResult> CreateDirect() => CanCreate() ? View("Form", await AddOptionsAsync(new InvoiceFormViewModel { Items = [new InvoiceItemViewModel { LineNumber = 1 }], Currency = (await Settings()).Currency, CurrencySymbol = (await Settings()).CurrencySymbol ?? "Rs" })) : RedirectToAction("NotFound", "Error");
+        [HttpGet("Invoices/CreateDirect")] public async Task<IActionResult> CreateDirect() { if (!CanCreate()) return RedirectToAction("NotFound", "Error"); var settings = await Settings(); return View("Form", await AddOptionsAsync(new InvoiceFormViewModel { Items = [new InvoiceItemViewModel { LineNumber = 1, TaxPercentage = settings.TaxPercentage }], Currency = settings.Currency, CurrencySymbol = settings.CurrencySymbol ?? "Rs" })); }
 
         [HttpGet("Invoices/CreateFromSalesOrder/{salesOrderId:int}")]
         public async Task<IActionResult> CreateFromSalesOrder(int salesOrderId)

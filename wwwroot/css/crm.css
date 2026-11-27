@@ -571,6 +571,12 @@
     border-color: rgba(79, 100, 120, .14);
 }
 
+.crm-lead-badge.status-pending {
+    color: #574a92;
+    background: #f3f0ff;
+    border-color: rgba(110, 94, 196, .18);
+}
+
 .crm-lead-badge.status-new,
 .crm-lead-badge.status-qualified,
 .crm-lead-badge.status-converted {
@@ -2203,6 +2209,7 @@
 .lead-view-hero .crm-badge.status-new,
 .lead-view-hero .crm-badge.status-contacted,
 .lead-view-hero .crm-badge.status-followup,
+.lead-view-hero .crm-badge.status-pending,
 .lead-view-hero .crm-badge.status-qualified,
 .lead-view-hero .crm-badge.status-converted,
 .lead-view-hero .crm-badge.status-lost,

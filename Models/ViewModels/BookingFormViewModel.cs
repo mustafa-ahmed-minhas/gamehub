@@ -45,6 +45,13 @@ namespace GameHub.Models.ViewModels
         public List<SelectListItem> SourceOptions { get; set; } = new();
         public BookingPriceSummaryViewModel PriceSummary { get; set; } = new();
 
+        /// <summary>
+        /// Extra slots created together with the primary booking (walk-in groups).
+        /// The primary slot uses the main BookingDate/StartTime/DurationMinutes fields;
+        /// the request as a whole is capped at BookingLimits.MaxSlotsPerBooking.
+        /// </summary>
+        public List<BookingSlotInput> AdditionalSlots { get; set; } = new();
+
         /// <summary>Resolved display name for the selected customer (server side, never trusted from the client).</summary>
         public string? CustomerDisplayName { get; set; }
 
@@ -66,5 +73,12 @@ namespace GameHub.Models.ViewModels
             if (PaidAmount < 0)
                 yield return new ValidationResult("Paid amount cannot be negative.", new[] { nameof(PaidAmount) });
         }
+    }
+
+    public class BookingSlotInput
+    {
+        public DateOnly BookingDate { get; set; }
+        public TimeOnly StartTime { get; set; }
+        public int DurationMinutes { get; set; }
     }
 }

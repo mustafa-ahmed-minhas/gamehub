@@ -11,8 +11,9 @@
     ViewData["UnassignedLeads"] = Model.AssignedToUser == null ? 1 : 0;
     var lifecycle = new[] { LeadStatus.New, LeadStatus.Contacted, LeadStatus.FollowUp, LeadStatus.Qualified, LeadStatus.Converted };
     var isDisqualified = Model.Status is LeadStatus.Disqualified or LeadStatus.Lost;
+    var isPending = Model.Status == LeadStatus.Pending;
     var effectiveStatus = lifecycle.Contains(Model.Status) ? Model.Status : LeadStatus.New;
-    var currentIndex = isDisqualified ? -1 : Array.IndexOf(lifecycle, effectiveStatus);
+    var currentIndex = isDisqualified || isPending ? -1 : Array.IndexOf(lifecycle, effectiveStatus);
 }
 <section class="crm-page crm-page-pro crm-lead-view-page">
     <header class="lead-view-hero">
@@ -93,6 +94,10 @@
             @if (isDisqualified)
             {
                 <span class="active terminal"><i class="bi bi-x-circle"></i> @Model.Status.GetDisplayName()</span>
+            }
+            else if (isPending)
+            {
+                <span class="active"><i class="bi bi-pause-circle"></i> Pending</span>
             }
         </div>
     </div>
@@ -289,7 +294,26 @@
                                     <span class="lead-field-label">Qualification Notes</span>
                                     <input name="qualificationNotes" placeholder="Capture needs, budget and timeline" required />
                                 </label>
+                                <label class="lead-field">
+                                    <span class="lead-field-label">Follow-up Date <small class="opp-field-optional">optional</small></span>
+                                    <input name="followUpDate" type="date" />
+                                </label>
+                                <label class="lead-field">
+                                    <span class="lead-field-label">Follow-up Time</span>
+                                    <input name="followUpTime" type="time" />
+                                </label>
+                                <label class="lead-field">
+                                    <span class="lead-field-label">Follow-up Notes</span>
+                                    <textarea name="followUpNotes" rows="2" placeholder="What should the team follow up on?"></textarea>
+                                </label>
                                 <button class="admin-secondary-button crm-premium-button secondary"><i class="bi bi-patch-check"></i> @(Model.Status == LeadStatus.Qualified ? "Update Qualification" : "Qualify Lead")</button>
+                            </form>
+                        }
+                        @if (!Model.IsConverted && Model.Status != LeadStatus.Pending && LeadStatusRules.CanTransition(Model.Status, LeadStatus.Pending))
+                        {
+                            <form asp-action="MarkLeadPending" asp-route-id="@Model.Id" method="post" class="lead-quick-form" onsubmit="return confirm('Mark this lead as Pending? It stays parked until the team resumes it.');">
+                                @Html.AntiForgeryToken()
+                                <button class="admin-secondary-button crm-premium-button secondary"><i class="bi bi-pause-circle"></i> Mark Pending</button>
                             </form>
                         }
                         @if (!Model.IsConverted && Model.Status is not (LeadStatus.Disqualified or LeadStatus.Lost or LeadStatus.Converted))

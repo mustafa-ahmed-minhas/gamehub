@@ -3143,7 +3143,7 @@ namespace GameHub.Migrations
 
                     b.HasIndex("CustomerId");
 
-                    b.HasIndex("PaymentTransactionId")
+                    b.HasIndex("PaymentTransactionId", "BookingId")
                         .IsUnique();
 
                     b.HasIndex("ReceiptNumber")
