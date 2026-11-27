@@ -22,6 +22,7 @@ namespace GameHub.Data
         public DbSet<MembershipPlan> MembershipPlans => Set<MembershipPlan>();
         public DbSet<CustomerMembership> CustomerMemberships => Set<CustomerMembership>();
         public DbSet<Booking> Bookings => Set<Booking>();
+        public DbSet<BookingGroup> BookingGroups => Set<BookingGroup>();
         public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
         public DbSet<BookingInvoice> BookingInvoices => Set<BookingInvoice>();
         public DbSet<MembershipInvoice> MembershipInvoices => Set<MembershipInvoice>();
@@ -447,6 +448,47 @@ namespace GameHub.Data
                     .WithMany()
                     .HasForeignKey(booking => booking.SalesOrderId)
                     .OnDelete(DeleteBehavior.SetNull);
+                entity.HasOne(booking => booking.BookingGroup)
+                    .WithMany(group => group.Bookings)
+                    .HasForeignKey(booking => booking.BookingGroupId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasIndex(booking => booking.BookingGroupId);
+            });
+
+            modelBuilder.Entity<BookingGroup>(entity =>
+            {
+                entity.HasIndex(group => group.GroupNumber).IsUnique();
+                entity.HasIndex(group => group.CustomerId);
+                entity.HasIndex(group => group.Status);
+                entity.HasIndex(group => group.PaymentTransactionId)
+                    .IsUnique()
+                    .HasFilter("[PaymentTransactionId] IS NOT NULL");
+                entity.HasIndex(group => group.SalesOrderId)
+                    .IsUnique()
+                    .HasFilter("[SalesOrderId] IS NOT NULL");
+                entity.Property(group => group.GroupNumber).IsRequired().HasMaxLength(30);
+                entity.Property(group => group.Status).HasConversion<string>().HasMaxLength(30);
+                entity.Property(group => group.Subtotal).HasPrecision(12, 2);
+                entity.Property(group => group.DiscountTotal).HasPrecision(12, 2);
+                entity.Property(group => group.TaxTotal).HasPrecision(12, 2);
+                entity.Property(group => group.TotalAmount).HasPrecision(12, 2);
+                entity.Property(group => group.PaidAmount).HasPrecision(12, 2);
+                entity.Property(group => group.CheckoutToken).HasMaxLength(80);
+                entity.Property(group => group.Notes).HasMaxLength(1000);
+                entity.Property(group => group.IsActive).HasDefaultValue(true);
+                entity.Property(group => group.CreatedAt).HasDefaultValueSql("GETUTCDATE()");
+                entity.HasOne(group => group.Customer)
+                    .WithMany()
+                    .HasForeignKey(group => group.CustomerId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(group => group.PaymentTransaction)
+                    .WithMany()
+                    .HasForeignKey(group => group.PaymentTransactionId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(group => group.SalesOrder)
+                    .WithMany()
+                    .HasForeignKey(group => group.SalesOrderId)
+                    .OnDelete(DeleteBehavior.NoAction);
             });
 
             modelBuilder.Entity<PaymentTransaction>(entity =>

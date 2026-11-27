@@ -24,8 +24,16 @@ namespace GameHub.Services.Implementations
             _logger = logger;
         }
 
-        public Task<int> GetPendingCountAsync() =>
-            _dbContext.Bookings.AsNoTracking().CountAsync(b => b.IsActive && b.Status == BookingStatus.PendingApproval);
+        public async Task<int> GetPendingCountAsync()
+        {
+            // A grouped checkout is one approval item even though it holds several slots.
+            var singleBookings = await _dbContext.Bookings.AsNoTracking()
+                .CountAsync(b => b.IsActive && b.Status == BookingStatus.PendingApproval && b.BookingGroupId == null);
+            var groups = await _dbContext.BookingGroups.AsNoTracking()
+                .CountAsync(g => g.Status == BookingStatus.PendingApproval
+                    && g.Bookings.Any(b => b.IsActive && b.Status == BookingStatus.PendingApproval));
+            return singleBookings + groups;
+        }
 
         public async Task BroadcastNewPendingAsync(Booking booking)
         {

@@ -96,8 +96,11 @@ namespace GameHub.Controllers
                     && posting.ApplicationDeadline >= today);
             model.TotalApplications = await _dbContext.JobApplications.AsNoTracking()
                 .CountAsync(application => application.IsActive);
+            // Matches the HR dashboard's "Pending Applications" (submitted + screening).
             model.UnderReview = await _dbContext.JobApplications.AsNoTracking()
-                .CountAsync(application => application.IsActive && application.Status == JobApplicationStatus.Screening);
+                .CountAsync(application => application.IsActive
+                    && (application.Status == JobApplicationStatus.Submitted
+                        || application.Status == JobApplicationStatus.Screening));
             model.ShortlistedCandidates = await _dbContext.JobApplications.AsNoTracking()
                 .CountAsync(application => application.IsActive && application.Status == JobApplicationStatus.Shortlisted);
             model.InterviewsScheduled = await _dbContext.Interviews.AsNoTracking()

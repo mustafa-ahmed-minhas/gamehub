@@ -4,6 +4,7 @@ using GameHub.Helpers;
 using GameHub.Models.Entities;
 using GameHub.Models.Enums;
 using GameHub.Models.ViewModels;
+using GameHub.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,8 +14,20 @@ namespace GameHub.Controllers
     [ValidateActiveUser]
     public class DashboardController : Controller
     {
+        private static readonly BookingStatus[] OccupyingStatuses =
+        {
+            BookingStatus.Pending, BookingStatus.PendingApproval, BookingStatus.Confirmed,
+            BookingStatus.CheckedIn, BookingStatus.InProgress
+        };
+
         private readonly ApplicationDbContext _db;
-        public DashboardController(ApplicationDbContext db) => _db = db;
+        private readonly IBookingApprovalNotifier _bookingApprovalNotifier;
+
+        public DashboardController(ApplicationDbContext db, IBookingApprovalNotifier bookingApprovalNotifier)
+        {
+            _db = db;
+            _bookingApprovalNotifier = bookingApprovalNotifier;
+        }
 
         public async Task<IActionResult> Index()
         {
@@ -56,11 +69,19 @@ namespace GameHub.Controllers
                 .Where(x => x.Status == PaymentTransactionStatus.Succeeded && x.CompletedAt != null && x.CompletedAt.Value.Date == now.Date)
                 .SumAsync(x => (decimal?)x.Amount) ?? 0;
 
-            var activeCourts = await _db.Courts.AsNoTracking().CountAsync(x => x.IsActive);
-            var occupiedCourts = await _db.Courts.AsNoTracking().CountAsync(x => x.IsActive && x.Status != CourtStatus.Available);
-            model.CourtOccupancyPercent = activeCourts == 0 ? 0 : Math.Round((decimal)occupiedCourts / activeCourts * 100, 1);
-            model.CourtsTotal = activeCourts;
-            model.CourtsAvailable = activeCourts - occupiedCourts;
+            // Occupancy reflects today's bookings against courts that can actually host play,
+            // matching the Bookings module summary instead of the manually maintained court status.
+            var busyCourts = await _db.Bookings.AsNoTracking()
+                .Where(b => b.BookingDate == today && b.IsActive && OccupyingStatuses.Contains(b.Status))
+                .Select(b => b.CourtId)
+                .Distinct()
+                .CountAsync();
+            var playableCourts = await _db.Courts.AsNoTracking()
+                .CountAsync(x => x.IsActive && x.Status != CourtStatus.Closed && x.Status != CourtStatus.Maintenance);
+            model.CourtOccupancyPercent = playableCourts == 0 ? 0 : Math.Round((decimal)busyCourts / playableCourts * 100, 1);
+            model.CourtsTotal = await _db.Courts.AsNoTracking().CountAsync(x => x.IsActive);
+            model.CourtsAvailable = await _db.Courts.AsNoTracking()
+                .CountAsync(x => x.IsActive && x.Status == CourtStatus.Available);
 
             model.ActiveCustomers = await _db.Customers.AsNoTracking().CountAsync(x => x.IsActive);
 
@@ -190,21 +211,32 @@ namespace GameHub.Controllers
             model.SportLabels = sportData.Select(x => x.Sport).ToArray();
             model.SportData = sportData.Select(x => x.Count).ToArray();
 
+            // Every booking counts here, including cancelled ones (they are stored as inactive rows),
+            // and every status is shown so the slices add up to the real booking total.
             var statusRaw = await _db.Bookings.AsNoTracking()
-                .Where(b => b.IsActive)
                 .GroupBy(b => b.Status)
                 .Select(g => new { Status = g.Key, Count = g.Count() })
                 .ToListAsync();
 
             var statusMap = statusRaw.ToDictionary(x => x.Status, x => x.Count);
-            var order = new[] { BookingStatus.Confirmed, BookingStatus.Pending, BookingStatus.Completed, BookingStatus.Cancelled };
-            model.BookingStatusLabels = order.Select(s => s.ToString()).ToArray();
-            model.BookingStatusData = order.Select(s => statusMap.GetValueOrDefault(s, 0)).ToArray();
+            var bookingStatusOrder = new[]
+            {
+                BookingStatus.Draft, BookingStatus.Pending, BookingStatus.PendingApproval,
+                BookingStatus.Confirmed, BookingStatus.CheckedIn, BookingStatus.InProgress,
+                BookingStatus.Completed, BookingStatus.Cancelled, BookingStatus.NoShow, BookingStatus.Rescheduled
+            };
+            var visibleStatuses = bookingStatusOrder.Where(s => statusMap.GetValueOrDefault(s, 0) > 0).ToArray();
+            if (visibleStatuses.Length == 0)
+            {
+                visibleStatuses = new[] { BookingStatus.Confirmed, BookingStatus.Pending, BookingStatus.Completed, BookingStatus.Cancelled };
+            }
+            model.BookingStatusLabels = visibleStatuses.Select(s => s.GetDisplayName()).ToArray();
+            model.BookingStatusData = visibleStatuses.Select(s => statusMap.GetValueOrDefault(s, 0)).ToArray();
             model.BookingStatusTotal = statusRaw.Sum(x => x.Count);
 
             var courtPerfRaw = await _db.Bookings.AsNoTracking()
                 .Where(b => b.BookingDate >= DateOnly.FromDateTime(last30DaysStart) && b.BookingDate <= today
-                    && b.IsActive && b.Status != BookingStatus.Cancelled)
+                    && b.IsActive && b.Status != BookingStatus.Cancelled && b.Status != BookingStatus.NoShow)
                 .GroupBy(b => b.CourtId)
                 .Select(g => new { CourtId = g.Key, Minutes = g.Sum(x => x.DurationMinutes), Revenue = g.Sum(x => x.TotalAmount) })
                 .OrderByDescending(x => x.Minutes)
@@ -241,7 +273,7 @@ namespace GameHub.Controllers
 
             var heatRows = await _db.Bookings.AsNoTracking()
                 .Where(b => b.BookingDate >= DateOnly.FromDateTime(last7DaysStart) && b.BookingDate <= today
-                    && b.IsActive && b.Status != BookingStatus.Cancelled)
+                    && b.IsActive && b.Status != BookingStatus.Cancelled && b.Status != BookingStatus.NoShow)
                 .Select(b => new { b.BookingDate, b.StartTime })
                 .ToListAsync();
 
@@ -256,7 +288,7 @@ namespace GameHub.Controllers
             {
                 var dayIdx = ((int)h.DOW + 6) % 7;
                 var slot = h.Hour switch { < 9 => 0, < 12 => 1, < 15 => 2, < 18 => 3, < 21 => 4, _ => 5 };
-                if (dayIdx >= 0 && dayIdx < 7) model.HeatmapValues[dayIdx][slot] = h.Count;
+                if (dayIdx >= 0 && dayIdx < 7) model.HeatmapValues[dayIdx][slot] += h.Count;
             }
 
             var monthBookings = await _db.Bookings.AsNoTracking()
@@ -272,11 +304,21 @@ namespace GameHub.Controllers
             var returningCount = monthBookings.Count(x => x.Count > 1);
             model.ReturningCustomerPercent = totalDistinctCustomers == 0 ? 0
                 : Math.Round((decimal)returningCount / totalDistinctCustomers * 100);
-            model.AvgBookingValue = monthBookings.Count == 0 ? 0
-                : Math.Round(monthBookings.Average(x => x.Total));
+            // Average booking value must be per booking, not per customer (the rows above are grouped by customer).
+            var monthBookingCount = monthBookings.Sum(x => x.Count);
+            var monthBookingRevenue = monthBookings.Sum(x => x.Total);
+            model.AvgBookingValue = monthBookingCount == 0 ? 0
+                : Math.Round(monthBookingRevenue / monthBookingCount);
 
-            model.MembershipRenewals = await _db.CustomerMemberships.AsNoTracking()
-                .CountAsync(x => x.RenewalFee > 0 && x.UpdatedAt != null && x.UpdatedAt >= monthStart);
+            // A renewal extends the expiry beyond the plan's base duration and is recorded via UpdatedAt.
+            var monthStartDate = DateOnly.FromDateTime(monthStart);
+            var renewedMemberships = await _db.CustomerMemberships.AsNoTracking()
+                .Where(x => x.IsActive && x.Status == MembershipStatus.Active
+                    && x.StartDate < monthStartDate && x.UpdatedAt != null && x.UpdatedAt >= monthStart)
+                .Select(x => new { x.StartDate, x.ExpiryDate, x.MembershipPlan.DurationMonths })
+                .ToListAsync();
+            model.MembershipRenewals = renewedMemberships.Count(x =>
+                x.ExpiryDate > x.StartDate.AddMonths(x.DurationMonths));
 
             model.RecentActivity = await BuildRecentActivityAsync(now);
             model.AttentionItems = await BuildAttentionAsync();
@@ -322,8 +364,8 @@ namespace GameHub.Controllers
                     model.PanelAction = "Approvals";
                     model.EmptyState = "No bookings are waiting for approval.";
 
-                    var pendingApprovals = await _db.Bookings.AsNoTracking()
-                        .CountAsync(b => b.IsActive && b.Status == BookingStatus.PendingApproval);
+                    // Count approval items (a grouped checkout is one item) so this matches the Approvals page and sidebar badge.
+                    var pendingApprovals = await _bookingApprovalNotifier.GetPendingCountAsync();
                     var pendingRefunds = await _db.PaymentRefunds.AsNoTracking()
                         .CountAsync(r => r.Status == RefundStatus.Pending || r.Status == RefundStatus.Processing);
                     var decisionsThisMonth = await _db.DocumentApprovals.AsNoTracking()
@@ -333,23 +375,32 @@ namespace GameHub.Controllers
                     model.Kpis.Add(new RoleDashboardKpi { Label = "Pending Refunds", Value = pendingRefunds.ToString("N0"), Hint = "Refund requests in queue", Icon = "bi-cash-coin" });
                     model.Kpis.Add(new RoleDashboardKpi { Label = "Decisions This Month", Value = decisionsThisMonth.ToString("N0"), Hint = "Recorded approval actions", Icon = "bi-clipboard-check" });
 
-                    var pending = await _db.Bookings.AsNoTracking()
+                    var pendingSlots = await _db.Bookings.AsNoTracking()
                         .Include(b => b.Customer)
                         .Include(b => b.Court)
                         .Where(b => b.IsActive && b.Status == BookingStatus.PendingApproval)
-                        .OrderBy(b => b.BookingDate).ThenBy(b => b.StartTime)
-                        .Take(8)
                         .ToListAsync();
 
-                    model.Rows = pending.Select(b => new RoleDashboardRow
-                    {
-                        Icon = "bi-calendar2-check",
-                        Title = $"{b.BookingNumber} · {b.Customer?.FirstName} {b.Customer?.LastName}".Trim(),
-                        Subtitle = $"{b.Court?.Name} · {b.BookingDate:dd MMM yyyy} {b.StartTime:hh:mm tt}",
-                        Meta = $"{model.CurrencySymbol} {b.TotalAmount:N0}",
-                        Badge = "Awaiting approval",
-                        BadgeClass = "pending"
-                    }).ToList();
+                    model.Rows = pendingSlots
+                        .GroupBy(b => b.BookingGroupId.HasValue ? $"group:{b.BookingGroupId}" : $"booking:{b.Id}")
+                        .Select(group =>
+                        {
+                            var slots = group.OrderBy(b => b.BookingDate).ThenBy(b => b.StartTime).ToList();
+                            var primary = slots[0];
+                            return new { Primary = primary, Slots = slots };
+                        })
+                        .OrderBy(item => item.Primary.BookingDate).ThenBy(item => item.Primary.StartTime)
+                        .Take(8)
+                        .Select(item => new RoleDashboardRow
+                        {
+                            Icon = "bi-calendar2-check",
+                            Title = $"{item.Primary.BookingNumber} · {item.Primary.Customer?.FirstName} {item.Primary.Customer?.LastName}".Trim(),
+                            Subtitle = $"{item.Primary.Court?.Name} · {item.Primary.BookingDate:dd MMM yyyy} {item.Primary.StartTime:hh:mm tt}"
+                                + (item.Slots.Count > 1 ? $" · {item.Slots.Count} slots" : string.Empty),
+                            Meta = $"{model.CurrencySymbol} {item.Slots.Sum(b => b.TotalAmount):N0}",
+                            Badge = "Awaiting approval",
+                            BadgeClass = "pending"
+                        }).ToList();
 
                     model.QuickActions.Add(new RoleDashboardAction { Label = "Booking Approvals", Description = "Review pending booking requests", Controller = "Bookings", Action = "Approvals", Icon = "bi-hourglass-split" });
                     model.QuickActions.Add(new RoleDashboardAction { Label = "Refund Management", Description = "Review pending refunds", Controller = "Bookings", Action = "Refunds", Icon = "bi-cash-coin" });
@@ -373,7 +424,7 @@ namespace GameHub.Controllers
                         .CountAsync(b => b.BookingDate == today && b.IsActive
                             && (b.Status == BookingStatus.CheckedIn || b.Status == BookingStatus.InProgress || b.Status == BookingStatus.Completed));
                     var activeMemberships = await _db.CustomerMemberships.AsNoTracking()
-                        .CountAsync(m => m.Status == MembershipStatus.Active);
+                        .CountAsync(m => m.Status == MembershipStatus.Active && m.ExpiryDate >= today);
                     var activeCustomers = await _db.Customers.AsNoTracking()
                         .CountAsync(c => c.IsActive);
 
@@ -580,14 +631,14 @@ namespace GameHub.Controllers
                     var activeEmployees = await _db.Employees.AsNoTracking()
                         .CountAsync(e => e.IsActive && e.EmploymentStatus == EmploymentStatus.Active);
                     var openPostings = await _db.JobPostings.AsNoTracking()
-                        .CountAsync(p => p.Status == JobPostingStatus.Open);
+                        .CountAsync(p => p.IsActive && p.Status == JobPostingStatus.Open && p.ApplicationDeadline >= today);
                     var activeApplicationStatuses = new[]
                     {
                         JobApplicationStatus.Submitted, JobApplicationStatus.Screening, JobApplicationStatus.Shortlisted,
                         JobApplicationStatus.Interview, JobApplicationStatus.Offer
                     };
                     var activeApplications = await _db.JobApplications.AsNoTracking()
-                        .CountAsync(a => activeApplicationStatuses.Contains(a.Status));
+                        .CountAsync(a => a.IsActive && activeApplicationStatuses.Contains(a.Status));
                     var pendingTerminations = await _db.TerminationRequests.AsNoTracking()
                         .CountAsync(t => t.IsActive && t.Status == TerminationStatus.PendingApproval);
 
@@ -598,6 +649,7 @@ namespace GameHub.Controllers
 
                     var applications = await _db.JobApplications.AsNoTracking()
                         .Include(a => a.JobPosting)
+                        .Where(a => a.IsActive)
                         .OrderByDescending(a => a.ApplicationDate)
                         .Take(8)
                         .ToListAsync();

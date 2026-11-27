@@ -37,6 +37,7 @@ namespace GameHub.Models.Entities
 
         public int? PaymentTransactionId { get; set; }
         public int? SalesOrderId { get; set; }
+        public int? BookingGroupId { get; set; }
 
         [MaxLength(80)]
         public string? WebsiteCheckoutToken { get; set; }
@@ -93,6 +94,7 @@ namespace GameHub.Models.Entities
         public CustomerMembership? CustomerMembership { get; set; }
         public PaymentTransaction? PaymentTransaction { get; set; }
         public SalesOrder? SalesOrder { get; set; }
+        public BookingGroup? BookingGroup { get; set; }
 
         [NotMapped]
         public string BookingTimeRange => $"{StartTime:HH\\:mm} - {EndTime:HH\\:mm}";

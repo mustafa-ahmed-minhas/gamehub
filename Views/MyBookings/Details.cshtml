@@ -12,137 +12,343 @@
     var canReschedule = ViewBag.CanReschedule is true;
     var today = DateOnly.FromDateTime(DateTime.UtcNow);
     var maxDate = today.AddDays(Math.Max(0, settings?.AdvanceBookingDays ?? 14));
+
+    var groupsById = ViewBag.BookingGroups as Dictionary<int, BookingGroup>;
+    var group = Model.BookingGroupId is int gid && groupsById != null && groupsById.ContainsKey(gid) ? groupsById[gid] : null;
+    var groupSlots = ViewBag.GroupSlots as ILookup<int, Booking>;
+    var slots = Model.BookingGroupId is int groupId && groupSlots != null
+        ? groupSlots[groupId].ToList()
+        : new List<Booking>();
+    var isGrouped = group != null && slots.Count > 1;
+
+    string BookingTone(BookingStatus status) => status switch
+    {
+        BookingStatus.Confirmed or BookingStatus.CheckedIn or BookingStatus.Completed => "tone-success",
+        BookingStatus.Pending or BookingStatus.PendingApproval or BookingStatus.InProgress => "tone-warn",
+        BookingStatus.Cancelled or BookingStatus.NoShow => "tone-danger",
+        BookingStatus.Rescheduled => "tone-info",
+        _ => "tone-muted"
+    };
+
+    string PaymentTone(PaymentStatus status) => status switch
+    {
+        PaymentStatus.Paid => "tone-success",
+        PaymentStatus.PartiallyPaid => "tone-warn",
+        PaymentStatus.Unpaid => "tone-danger",
+        PaymentStatus.Refunded => "tone-info",
+        _ => "tone-muted"
+    };
+
+    BookingStatus ResolveGroupStatus(IReadOnlyList<Booking> groupBookings)
+    {
+        if (groupBookings.Count == 0) return Model.Status;
+        if (groupBookings.All(s => s.Status == BookingStatus.Cancelled)) return BookingStatus.Cancelled;
+        if (groupBookings.All(s => s.Status == BookingStatus.Completed)) return BookingStatus.Completed;
+        if (groupBookings.Any(s => s.Status is BookingStatus.Pending or BookingStatus.PendingApproval)) return BookingStatus.PendingApproval;
+        if (groupBookings.Any(s => s.Status is BookingStatus.InProgress or BookingStatus.CheckedIn)) return BookingStatus.InProgress;
+        if (groupBookings.Any(s => s.Status == BookingStatus.Confirmed)) return BookingStatus.Confirmed;
+        return groupBookings.FirstOrDefault(s => s.Status != BookingStatus.Cancelled)?.Status ?? Model.Status;
+    }
+
+    var groupStatus = isGrouped ? ResolveGroupStatus(slots) : Model.Status;
+    var cancelledSlots = isGrouped ? slots.Count(s => s.Status == BookingStatus.Cancelled) : 0;
+    var groupNumber = group?.GroupNumber ?? string.Empty;
+    var groupTotal = group?.TotalAmount ?? slots.Sum(s => s.TotalAmount);
+    var groupTax = group?.TaxTotal ?? 0;
+    var groupPaid = group?.PaidAmount ?? slots.Sum(s => s.PaidAmount);
+    var groupFirstDate = isGrouped ? slots.Min(s => s.BookingDate) : Model.BookingDate;
+    var groupLastDate = isGrouped ? slots.Max(s => s.BookingDate) : Model.BookingDate;
+    var groupSchedule = groupFirstDate == groupLastDate
+        ? groupFirstDate.ToString("ddd, dd MMM yyyy")
+        : $"{groupFirstDate.ToString("dd MMM")} – {groupLastDate.ToString("ddd, dd MMM yyyy")}";
 }
-<section class="my-bookings-page">
-    <div class="container booking-detail-grid">
-        <main class="booking-detail-card">
-            <span class="eyebrow-pill"><i class="bi bi-ticket-perforated"></i> Booking</span>
-            <h1>@Model.BookingNumber</h1>
-            <p>@Model.Court?.Name · @Model.Sport?.Name · @Model.Facility?.Name</p>
+<section class="my-bookings-page portal-page mb-detail-page">
+    <div class="container mb-detail-shell">
 
-            <div class="d-flex gap-2 flex-wrap mb-3">
-                <span class="status-pill">@Model.Status.GetDisplayName()</span>
-                <span class="status-pill paid">@Model.PaymentStatus.GetDisplayName()</span>
+        <header class="mb-hero">
+            <div class="mb-hero__main">
+                <a class="mb-back" asp-action="Index" asp-route-tab="all"><i class="bi bi-arrow-left"></i> Back to My Bookings</a>
+                <div class="mb-hero__heading">
+                    <div>
+                        <span class="mb-hero__eyebrow"><i class="bi bi-ticket-perforated"></i> Booking @(isGrouped ? "session" : "details")</span>
+                        <h1>@Model.BookingNumber</h1>
+                    </div>
+                    <div class="mb-hero__badges">
+                        <span class="portal-badge @BookingTone(Model.Status)">@Model.Status.GetDisplayName()</span>
+                        <span class="portal-badge @PaymentTone(Model.PaymentStatus)">@Model.PaymentStatus.GetDisplayName()</span>
+                        @if (isGrouped)
+                        {
+                            <span class="mb-group-chip"><i class="bi bi-collection"></i> @groupNumber</span>
+                        }
+                    </div>
+                </div>
+                <p class="mb-hero__sub">@Model.Court?.Name · @Model.Sport?.Name · @Model.Facility?.Name</p>
+                <div class="mb-hero__meta">
+                    <span><i class="bi bi-calendar3"></i> @Model.BookingDate.ToString("ddd, dd MMM yyyy")</span>
+                    <span><i class="bi bi-clock"></i> @Model.StartTime.ToString("hh\\:mm tt") – @Model.EndTime.ToString("hh\\:mm tt")</span>
+                    <span><i class="bi bi-hourglass-split"></i> @Model.DurationMinutes min</span>
+                    <span><i class="bi bi-people"></i> @Model.PlayerCount player(s)</span>
+                </div>
             </div>
-
-            <div class="review-list">
-                <div><strong>Date</strong><span>@Model.BookingDate.ToString("dddd, MMM dd yyyy")</span></div>
-                <div><strong>Time</strong><span>@Model.StartTime.ToString("hh\\:mm tt") - @Model.EndTime.ToString("hh\\:mm tt")</span></div>
-                <div><strong>Duration</strong><span>@Model.DurationMinutes min</span></div>
-                <div><strong>Players</strong><span>@Model.PlayerCount</span></div>
-                <div><strong>Total</strong><span>@currency @Model.TotalAmount.ToString("N0")</span></div>
-                <div><strong>Paid</strong><span>@currency @Model.PaidAmount.ToString("N0")</span></div>
-                @if (Model.MembershipDiscountAmount > 0)
-                {
-                    <div><strong>Membership Discount</strong><span>- @currency @Model.MembershipDiscountAmount.ToString("N0")</span></div>
-                }
-                <div><strong>Source</strong><span>@Model.Source.GetDisplayName()</span></div>
-                <div><strong>Booked On</strong><span>@Model.CreatedAt.ToString("MMM dd, yyyy hh\\:mm tt")</span></div>
-                @if (Model.CancelledAt.HasValue)
-                {
-                    <div><strong>Cancelled On</strong><span>@Model.CancelledAt.Value.ToString("MMM dd, yyyy hh\\:mm tt")</span></div>
-                }
-                @if (Model.CustomerMembership?.MembershipPlan != null)
-                {
-                    <div><strong>Membership</strong><span>@Model.CustomerMembership.MembershipPlan.Name</span></div>
-                }
-                <div><strong>Notes</strong><span>@(Model.CustomerNotes ?? "No notes")</span></div>
-                @if (!string.IsNullOrWhiteSpace(Model.CancellationReason))
-                {
-                    <div><strong>Cancellation Reason</strong><span>@Model.CancellationReason</span></div>
-                }
-            </div>
-
-            <div class="result-actions">
-                <a class="btn-ghost-light" asp-action="Invoice" asp-route-bookingId="@Model.Id"><i class="bi bi-receipt"></i> Invoice</a>
+            <div class="mb-hero__actions">
+                <a class="mb-action" asp-action="Invoice" asp-route-bookingId="@Model.Id"><i class="bi bi-receipt"></i> Invoice</a>
                 @if (Model.PaidAmount > 0)
                 {
-                    <a class="btn-ghost-light" asp-action="Receipt" asp-route-bookingId="@Model.Id"><i class="bi bi-check2-square"></i> Receipt</a>
+                    <a class="mb-action" asp-action="Receipt" asp-route-bookingId="@Model.Id"><i class="bi bi-check2-square"></i> Receipt</a>
                 }
-                <a class="btn-ghost-light" asp-action="Index" asp-route-tab="all"><i class="bi bi-list-ul"></i> All Bookings</a>
+                <a class="mb-action mb-action--ghost" asp-action="Index" asp-route-tab="all"><i class="bi bi-list-ul"></i> All Bookings</a>
             </div>
-        </main>
+        </header>
 
-        <aside class="booking-detail-card">
-            @if (Model.Status == BookingStatus.Cancelled)
-            {
-                <h2>Cancellation</h2>
-                <p>This booking was cancelled. The slot has been released.</p>
-                @if (Model.PaidAmount > 0)
-                {
-                    <p class="text-muted small">Any amount already paid is handled by the arena according to its cancellation policy. Contact the arena for refund eligibility.</p>
-                }
-            }
-            else if (Model.Status == BookingStatus.NoShow)
-            {
-                <h2>No Show</h2>
-                <p>This session was not played. The slot was released and any included membership hours were returned.</p>
-            }
-            else if (canCancel || canReschedule)
-            {
-                <h2>Manage Booking</h2>
-                <p class="text-muted small">
-                    Changes are allowed until @((settings?.CancellationCutoffHours ?? 6)) hour(s) before the start time.
-                </p>
+        @if (isGrouped)
+        {
+            <section class="mb-group-panel">
+                <div class="mb-group-panel__head">
+                    <div class="mb-group-panel__identity">
+                        <span class="mb-group-panel__icon"><i class="bi bi-collection"></i></span>
+                        <div>
+                            <span class="mb-group-panel__eyebrow">Part of a booking group</span>
+                            <h2>@groupNumber</h2>
+                            <p>@slots.Count court sessions booked and paid together. Each session keeps its own date, status and actions.</p>
+                        </div>
+                    </div>
+                    <div class="mb-group-panel__badges">
+                        <span class="portal-badge @BookingTone(groupStatus)">@groupStatus.GetDisplayName()</span>
+                        @if (cancelledSlots > 0 && groupStatus != BookingStatus.Cancelled)
+                        {
+                            <span class="portal-badge tone-warn">@cancelledSlots of @slots.Count cancelled</span>
+                        }
+                    </div>
+                </div>
 
-                @if (canCancel)
-                {
-                    <form asp-action="Cancel" asp-route-id="@Model.Id" method="post" class="mt-3">
-                        @Html.AntiForgeryToken()
-                        <label class="form-label" for="cancel-reason">Cancellation reason</label>
-                        <textarea id="cancel-reason" name="reason" class="form-control" placeholder="Why are you cancelling?" rows="2" maxlength="500"></textarea>
-                        <button class="btn-premium mt-2 w-100" type="submit"><i class="bi bi-x-circle"></i> Cancel This Booking</button>
-                        <p class="text-muted small mt-2 mb-0">Cancellation is applied immediately. No automatic refund is issued.</p>
-                    </form>
-                }
+                <div class="mb-group-stats">
+                    <div>
+                        <span>Schedule</span>
+                        <strong>@groupSchedule</strong>
+                        <small>@slots.Sum(s => s.DurationMinutes) min in total</small>
+                    </div>
+                    <div>
+                        <span>Sessions</span>
+                        <strong>@slots.Count slots</strong>
+                        <small>One combined checkout</small>
+                    </div>
+                    <div>
+                        <span>Combined total</span>
+                        <strong>@currency @groupTotal.ToString("N0")</strong>
+                        <small>Incl. @currency @groupTax.ToString("N0") tax</small>
+                    </div>
+                    <div>
+                        <span>Paid</span>
+                        <strong>@currency @groupPaid.ToString("N0")</strong>
+                        <small>Single group payment</small>
+                    </div>
+                </div>
 
-                @if (canReschedule)
-                {
-                    <form asp-action="Reschedule" asp-route-id="@Model.Id" method="post" class="mt-4">
-                        @Html.AntiForgeryToken()
-                        <h3>Request Reschedule</h3>
-                        <label class="form-label" for="reschedule-date">Preferred date</label>
-                        <input id="reschedule-date" name="requestedDate" type="date" class="form-control" min="@today.ToString("yyyy-MM-dd")" max="@maxDate.ToString("yyyy-MM-dd")" required />
-                        <label class="form-label mt-2" for="reschedule-time">Preferred start time</label>
-                        <input id="reschedule-time" name="requestedStartTime" type="time" class="form-control" required />
-                        <label class="form-label mt-2" for="reschedule-reason">Reason (min 10 characters)</label>
-                        <textarea id="reschedule-reason" name="reason" class="form-control" rows="2" maxlength="500" required></textarea>
-                        <button class="btn-ghost-light mt-2 w-100" type="submit"><i class="bi bi-calendar2-week"></i> Request Reschedule</button>
-                        <p class="text-muted small mt-2 mb-0">Reschedules are reviewed by the arena before they take effect.</p>
-                    </form>
-                }
-            }
-            else
-            {
-                <h2>Manage Booking</h2>
-                <p class="text-muted">
-                    @(Model.Status == BookingStatus.Confirmed && Model.BookingDate <= today
-                        ? "This booking has already started, so online changes are no longer available. Please contact the arena."
-                        : "Online changes are no longer available for this booking. Please contact the arena for assistance.")
-                </p>
-            }
+                <details class="mb-group-slots" open>
+                    <summary>
+                        <span><i class="bi bi-grid-3x3-gap"></i> Grouped sessions</span>
+                        <span class="mb-group-slots__count">@slots.Count</span>
+                    </summary>
+                    <div class="mb-group-slots__list">
+                        @foreach (var slot in slots)
+                        {
+                            var isCurrent = slot.Id == Model.Id;
+                            <article class="mb-group-slot @(isCurrent ? "is-current" : string.Empty)">
+                                <div class="mb-group-slot__main">
+                                    <span class="mb-group-slot__ref">@slot.BookingNumber</span>
+                                    <strong>@slot.BookingDate.ToString("ddd, dd MMM yyyy")</strong>
+                                    <small>@slot.StartTime.ToString("hh\\:mm tt") – @slot.EndTime.ToString("hh\\:mm tt") · @slot.DurationMinutes min</small>
+                                </div>
+                                <div class="mb-group-slot__venue">
+                                    <strong>@slot.Court?.Name</strong>
+                                    <small>@slot.Sport?.Name</small>
+                                </div>
+                                <div class="mb-group-slot__badges">
+                                    <span class="portal-badge @BookingTone(slot.Status)">@slot.Status.GetDisplayName()</span>
+                                    <span class="portal-badge @PaymentTone(slot.PaymentStatus)">@slot.PaymentStatus.GetDisplayName()</span>
+                                </div>
+                                <span class="mb-group-slot__amount">@currency @slot.TotalAmount.ToString("N0")</span>
+                                @if (isCurrent)
+                                {
+                                    <span class="mb-group-slot__current">Current session</span>
+                                }
+                                else
+                                {
+                                    <a class="mb-group-slot__link" asp-action="Details" asp-route-id="@slot.Id">View <i class="bi bi-arrow-up-right"></i></a>
+                                }
+                            </article>
+                        }
+                    </div>
+                </details>
+            </section>
+        }
 
-            @if (reminders.Count > 0)
-            {
-                <h2 class="mt-4">Reminders</h2>
-                @foreach (var reminder in reminders)
-                {
-                    <p>@reminder.ReminderType.GetDisplayName(): @reminder.ScheduledFor.ToString("MMM dd, hh\\:mm tt")</p>
-                }
-            }
+        <div class="mb-detail-grid">
+            <main class="mb-panel">
+                <div class="mb-panel__head">
+                    <span class="mb-panel__icon"><i class="bi bi-calendar2-week"></i></span>
+                    <div>
+                        <h2>Session details</h2>
+                        <p>Everything recorded for this court booking.</p>
+                    </div>
+                </div>
 
-            @if (requests.Count > 0)
-            {
-                <h2 class="mt-4">Request History</h2>
-                @foreach (var request in requests)
+                <div class="mb-facts">
+                    <div><span>Date</span><strong>@Model.BookingDate.ToString("ddd, dd MMM yyyy")</strong></div>
+                    <div><span>Time</span><strong>@Model.StartTime.ToString("hh\\:mm tt") – @Model.EndTime.ToString("hh\\:mm tt")</strong></div>
+                    <div><span>Duration</span><strong>@Model.DurationMinutes min</strong></div>
+                    <div><span>Players</span><strong>@Model.PlayerCount</strong></div>
+                </div>
+
+                <dl class="mb-rows">
+                    <div><dt>Court</dt><dd>@Model.Court?.Name <small>@Model.Facility?.Name</small></dd></div>
+                    <div><dt>Sport</dt><dd>@Model.Sport?.Name</dd></div>
+                    <div><dt>Total</dt><dd>@currency @Model.TotalAmount.ToString("N0")</dd></div>
+                    <div><dt>Paid</dt><dd>@currency @Model.PaidAmount.ToString("N0")</dd></div>
+                    @if (Model.MembershipDiscountAmount > 0)
+                    {
+                        <div><dt>Membership discount</dt><dd>- @currency @Model.MembershipDiscountAmount.ToString("N0")</dd></div>
+                    }
+                    <div><dt>Booked on</dt><dd>@Model.CreatedAt.ToString("MMM dd, yyyy hh\\:mm tt")</dd></div>
+                    <div><dt>Source</dt><dd>@Model.Source.GetDisplayName()</dd></div>
+                    @if (Model.CancelledAt.HasValue)
+                    {
+                        <div><dt>Cancelled on</dt><dd>@Model.CancelledAt.Value.ToString("MMM dd, yyyy hh\\:mm tt")</dd></div>
+                    }
+                    @if (Model.CustomerMembership?.MembershipPlan != null)
+                    {
+                        <div><dt>Membership</dt><dd>@Model.CustomerMembership.MembershipPlan.Name</dd></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(Model.CancellationReason))
+                    {
+                        <div><dt>Cancellation reason</dt><dd>@Model.CancellationReason</dd></div>
+                    }
+                </dl>
+
+                <section class="mb-note">
+                    <h3><i class="bi bi-chat-left-text"></i> Notes</h3>
+                    <p>@(Model.CustomerNotes ?? "No notes were added to this booking.")</p>
+                </section>
+
+                @if (isGrouped)
                 {
-                    <p>
-                        @request.RequestType.GetDisplayName() - <strong>@request.Status.GetDisplayName()</strong><br />
-                        <small class="text-muted">@request.RequestedAt.ToString("MMM dd, yyyy hh\\:mm tt") · @request.Reason</small>
+                    <p class="mb-group-hint">
+                        <i class="bi bi-info-circle"></i>
+                        This session is billed and paid as part of @groupNumber. Invoices and receipts remain available for this individual slot.
                     </p>
                 }
-            }
-        </aside>
+            </main>
+
+            <aside class="mb-side">
+                <section class="mb-panel">
+                    @if (Model.Status == BookingStatus.Cancelled)
+                    {
+                        <div class="mb-panel__head mb-panel__head--compact">
+                            <span class="mb-panel__icon tone-danger"><i class="bi bi-x-octagon"></i></span>
+                            <div><h2>Cancellation</h2><p>This session is no longer active.</p></div>
+                        </div>
+                        <p class="mb-copy">This booking was cancelled and the slot has been released.</p>
+                        @if (Model.PaidAmount > 0)
+                        {
+                            <p class="mb-copy mb-copy--muted">Any amount already paid is handled by the arena according to its cancellation policy. Contact the arena for refund eligibility.</p>
+                        }
+                    }
+                    else if (Model.Status == BookingStatus.NoShow)
+                    {
+                        <div class="mb-panel__head mb-panel__head--compact">
+                            <span class="mb-panel__icon tone-warn"><i class="bi bi-person-x"></i></span>
+                            <div><h2>No show</h2><p>This session was not played.</p></div>
+                        </div>
+                        <p class="mb-copy">The slot was released and any included membership hours were returned.</p>
+                    }
+                    else if (canCancel || canReschedule)
+                    {
+                        <div class="mb-panel__head mb-panel__head--compact">
+                            <span class="mb-panel__icon"><i class="bi bi-sliders"></i></span>
+                            <div><h2>Manage booking</h2><p>Changes are allowed until @((settings?.CancellationCutoffHours ?? 6)) hour(s) before the start time.</p></div>
+                        </div>
+
+                        @if (canCancel)
+                        {
+                            <form asp-action="Cancel" asp-route-id="@Model.Id" method="post" class="mb-manage-form">
+                                @Html.AntiForgeryToken()
+                                <label class="form-label" for="cancel-reason">Cancellation reason</label>
+                                <textarea id="cancel-reason" name="reason" class="form-control" placeholder="Why are you cancelling?" rows="2" maxlength="500"></textarea>
+                                <button class="btn-premium mt-2 w-100" type="submit"><i class="bi bi-x-circle"></i> Cancel This Booking</button>
+                                <p class="mb-form-hint">Cancellation is applied immediately. No automatic refund is issued.</p>
+                            </form>
+                        }
+
+                        @if (canReschedule)
+                        {
+                            <form asp-action="Reschedule" asp-route-id="@Model.Id" method="post" class="mb-manage-form">
+                                @Html.AntiForgeryToken()
+                                <h3>Request reschedule</h3>
+                                <label class="form-label" for="reschedule-date">Preferred date</label>
+                                <input id="reschedule-date" name="requestedDate" type="date" class="form-control" min="@today.ToString("yyyy-MM-dd")" max="@maxDate.ToString("yyyy-MM-dd")" required />
+                                <label class="form-label mt-2" for="reschedule-time">Preferred start time</label>
+                                <input id="reschedule-time" name="requestedStartTime" type="time" class="form-control" required />
+                                <label class="form-label mt-2" for="reschedule-reason">Reason (min 10 characters)</label>
+                                <textarea id="reschedule-reason" name="reason" class="form-control" rows="2" maxlength="500" required></textarea>
+                                <button class="btn-ghost-light mt-2 w-100" type="submit"><i class="bi bi-calendar2-week"></i> Request Reschedule</button>
+                                <p class="mb-form-hint">Reschedules are reviewed by the arena before they take effect.</p>
+                            </form>
+                        }
+                    }
+                    else
+                    {
+                        <div class="mb-panel__head mb-panel__head--compact">
+                            <span class="mb-panel__icon tone-muted"><i class="bi bi-lock"></i></span>
+                            <div><h2>Manage booking</h2><p>Online changes are closed.</p></div>
+                        </div>
+                        <p class="mb-copy">
+                            @(Model.Status == BookingStatus.Confirmed && Model.BookingDate <= today
+                                ? "This booking has already started, so online changes are no longer available. Please contact the arena."
+                                : "Online changes are no longer available for this booking. Please contact the arena for assistance.")
+                        </p>
+                    }
+                </section>
+
+                @if (reminders.Count > 0)
+                {
+                    <section class="mb-panel">
+                        <div class="mb-panel__head mb-panel__head--compact">
+                            <span class="mb-panel__icon"><i class="bi bi-bell"></i></span>
+                            <div><h2>Reminders</h2><p>Scheduled before your session.</p></div>
+                        </div>
+                        <ul class="mb-list">
+                            @foreach (var reminder in reminders)
+                            {
+                                <li><span>@reminder.ReminderType.GetDisplayName()</span><strong>@reminder.ScheduledFor.ToString("MMM dd, hh\\:mm tt")</strong></li>
+                            }
+                        </ul>
+                    </section>
+                }
+
+                @if (requests.Count > 0)
+                {
+                    <section class="mb-panel">
+                        <div class="mb-panel__head mb-panel__head--compact">
+                            <span class="mb-panel__icon"><i class="bi bi-clock-history"></i></span>
+                            <div><h2>Request history</h2><p>Your recent booking requests.</p></div>
+                        </div>
+                        <ul class="mb-list">
+                            @foreach (var request in requests)
+                            {
+                                <li>
+                                    <span>@request.RequestType.GetDisplayName() · <strong>@request.Status.GetDisplayName()</strong></span>
+                                    <small>@request.RequestedAt.ToString("MMM dd, yyyy hh\\:mm tt") · @request.Reason</small>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+            </aside>
+        </div>
     </div>
 </section>
-@section Styles { <link rel="stylesheet" href="~/css/my-bookings.css" asp-append-version="true" /> }
+@section Styles {
+    <link rel="stylesheet" href="~/css/my-bookings.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/customer-portal.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/booking-groups.css" asp-append-version="true" />
+}

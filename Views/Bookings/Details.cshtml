@@ -4,53 +4,171 @@
 @{
     ViewData["Title"] = Model.BookingNumber;
     Layout = "_AdminLayout";
+
+    BookingStatus ResolveGroupStatus()
+    {
+        if (Model.GroupSlots.Count == 0) return Model.Status;
+        if (Model.GroupSlots.All(s => s.Status == BookingStatus.Cancelled)) return BookingStatus.Cancelled;
+        if (Model.GroupSlots.All(s => s.Status == BookingStatus.Completed)) return BookingStatus.Completed;
+        if (Model.GroupSlots.Any(s => s.Status is BookingStatus.Pending or BookingStatus.PendingApproval)) return BookingStatus.PendingApproval;
+        if (Model.GroupSlots.Any(s => s.Status is BookingStatus.InProgress or BookingStatus.CheckedIn)) return BookingStatus.InProgress;
+        if (Model.GroupSlots.Any(s => s.Status == BookingStatus.Confirmed)) return BookingStatus.Confirmed;
+        return Model.GroupSlots.FirstOrDefault(s => s.Status != BookingStatus.Cancelled)?.Status ?? Model.Status;
+    }
+
+    var groupStatus = Model.IsGrouped ? ResolveGroupStatus() : Model.Status;
+    var groupBalance = Model.GroupTotalAmount - Model.GroupPaidAmount;
+    var groupCancelled = Model.GroupSlots.Count(s => s.Status == BookingStatus.Cancelled);
+    var firstDate = Model.GroupSlots.Count > 0 ? Model.GroupSlots.Min(s => s.BookingDate) : Model.BookingDate;
+    var lastDate = Model.GroupSlots.Count > 0 ? Model.GroupSlots.Max(s => s.BookingDate) : Model.BookingDate;
+    var groupSchedule = firstDate == lastDate
+        ? firstDate.ToString("dd MMM yyyy")
+        : $"{firstDate.ToString("dd MMM")} – {lastDate.ToString("dd MMM yyyy")}";
 }
 
-<section class="booking-details-page">
-    <header class="booking-hero booking-details-hero">
-        <div>
+@section Styles {
+    <link rel="stylesheet" href="~/css/booking-groups.css" asp-append-version="true" />
+}
+
+<section class="booking-details-page bk-admin-page">
+    <header class="bk-hero">
+        <div class="bk-hero__main">
+            <a class="bk-back" asp-action="Index"><i class="bi bi-arrow-left"></i> Back to bookings</a>
             <span class="admin-label">BOOKING PROFILE</span>
-            <h1>@Model.BookingNumber</h1>
-            <p>@Model.CustomerName • @Model.CourtName • @Model.BookingDate.ToString("dd MMM yyyy")</p>
+            <div class="bk-hero__heading">
+                <h1>@Model.BookingNumber</h1>
+                <div class="bk-hero__badges">
+                    <span class="booking-badge status-@Model.Status.ToString().ToLowerInvariant()">@Model.Status.GetDisplayName()</span>
+                    <span class="booking-badge payment-@Model.PaymentStatus.ToString().ToLowerInvariant()">@Model.PaymentStatus.GetDisplayName()</span>
+                    @if (Model.IsGrouped)
+                    {
+                        <span class="bk-group-chip"><i class="bi bi-collection"></i> Group @Model.GroupNumber</span>
+                    }
+                </div>
+            </div>
+            <p class="bk-hero__sub">@Model.CustomerName · @Model.CourtName · @Model.BookingDate.ToString("dd MMM yyyy")</p>
+            <div class="bk-hero__meta">
+                <span><i class="bi bi-calendar3"></i> @Model.BookingDate.ToString("ddd, dd MMM yyyy")</span>
+                <span><i class="bi bi-clock"></i> @Model.StartTime.ToString("HH:mm") – @Model.EndTime.ToString("HH:mm")</span>
+                <span><i class="bi bi-hourglass-split"></i> @Model.DurationMinutes min</span>
+                <span><i class="bi bi-people"></i> @Model.PlayerCount player(s)</span>
+            </div>
         </div>
-        <div class="booking-hero-actions">
-            <a class="booking-btn booking-btn-secondary" asp-action="Index"><i class="bi bi-arrow-left"></i><span>Back</span></a>
+        <div class="bk-hero__actions">
+            <a class="bk-hero-btn" asp-action="Index"><i class="bi bi-arrow-left"></i> Back</a>
             @if (Model.CanManage && Model.Status is BookingStatus.Draft or BookingStatus.Pending or BookingStatus.Confirmed)
             {
-                <a class="booking-btn booking-btn-secondary" asp-action="Edit" asp-route-id="@Model.Id"><i class="bi bi-pencil"></i><span>Edit</span></a>
-                <a class="booking-btn booking-btn-secondary" asp-action="Reschedule" asp-route-id="@Model.Id"><i class="bi bi-calendar2-week"></i><span>Reschedule</span></a>
+                <a class="bk-hero-btn" asp-action="Edit" asp-route-id="@Model.Id"><i class="bi bi-pencil"></i> Edit</a>
+                <a class="bk-hero-btn" asp-action="Reschedule" asp-route-id="@Model.Id"><i class="bi bi-calendar2-week"></i> Reschedule</a>
             }
         </div>
     </header>
 
-    <section class="booking-profile-card">
-        <div class="booking-profile-main">
-            <div class="booking-person large"><span>@Model.CustomerInitials</span><div><h2>@Model.CustomerName</h2><p>@Model.CustomerPhone • @Model.CustomerCode</p></div></div>
-            <div class="booking-profile-meta">
-                <span class="booking-badge status-@Model.Status.ToString().ToLowerInvariant()">@Model.Status.GetDisplayName()</span>
-                <span class="booking-badge payment-@Model.PaymentStatus.ToString().ToLowerInvariant()">@Model.PaymentStatus.GetDisplayName()</span>
+    @if (Model.IsGrouped)
+    {
+        <section class="bk-group">
+            <div class="bk-group__head">
+                <div class="bk-group__identity">
+                    <span class="bk-group__icon"><i class="bi bi-collection"></i></span>
+                    <div>
+                        <span class="bk-group__eyebrow">Consolidated booking group</span>
+                        <h2>@Model.GroupNumber</h2>
+                        <p>@Model.GroupSlots.Count court sessions approved, billed and paid as one commercial unit. Each slot remains independently manageable.</p>
+                    </div>
+                </div>
+                <div class="bk-group__badges">
+                    <span class="booking-badge status-@groupStatus.ToString().ToLowerInvariant()">@groupStatus.GetDisplayName()</span>
+                    @if (groupCancelled > 0 && groupStatus != BookingStatus.Cancelled)
+                    {
+                        <span class="booking-badge status-cancelled">@groupCancelled of @Model.GroupSlots.Count cancelled</span>
+                    }
+                </div>
             </div>
-        </div>
-        <div class="booking-hero-grid">
+
+            <div class="bk-group__stats">
+                <div class="bk-stat">
+                    <span>Schedule</span>
+                    <strong>@groupSchedule</strong>
+                    <small>@Model.GroupSlots.Sum(s => s.DurationMinutes) min in total</small>
+                </div>
+                <div class="bk-stat">
+                    <span>Slots</span>
+                    <strong>@Model.GroupSlots.Count sessions</strong>
+                    <small>One approval &amp; invoice</small>
+                </div>
+                <div class="bk-stat">
+                    <span>Combined total</span>
+                    <strong>@Model.CurrencySymbol @Model.GroupTotalAmount.ToString("N0")</strong>
+                    <small>Tax @Model.CurrencySymbol @Model.GroupTaxAmount.ToString("N0")</small>
+                </div>
+                <div class="bk-stat">
+                    <span>Paid</span>
+                    <strong>@Model.CurrencySymbol @Model.GroupPaidAmount.ToString("N0")</strong>
+                    <small>Balance @Model.CurrencySymbol @groupBalance.ToString("N0")</small>
+                </div>
+            </div>
+
+            <details class="bk-group__slots" open>
+                <summary>
+                    <span><i class="bi bi-grid-3x3-gap"></i> Individual bookings in this group</span>
+                    <span class="bk-group__count">@Model.GroupSlots.Count</span>
+                </summary>
+                <div class="bk-slot-list">
+                    <div class="bk-slot bk-slot--head">
+                        <span>Booking</span><span>Date &amp; time</span><span>Court / sport</span><span>Amount</span><span>Status</span><span>Payment</span><span></span>
+                    </div>
+                    @foreach (var slot in Model.GroupSlots)
+                    {
+                        var isCurrent = slot.Id == Model.Id;
+                        <div class="bk-slot @(isCurrent ? "is-current" : string.Empty)">
+                            <span class="bk-slot__ref">@slot.BookingNumber</span>
+                            <span class="bk-slot__when">
+                                <strong>@slot.BookingDate.ToString("dd MMM yyyy")</strong>
+                                <small>@slot.StartTime.ToString("HH:mm") – @slot.EndTime.ToString("HH:mm") · @slot.DurationMinutes min</small>
+                            </span>
+                            <span class="bk-slot__venue">
+                                <strong>@slot.CourtName</strong>
+                                <small>@slot.SportName · @slot.FacilityName</small>
+                            </span>
+                            <span class="bk-slot__amount">@Model.CurrencySymbol @slot.TotalAmount.ToString("N0")</span>
+                            <span><span class="booking-badge status-@slot.Status.ToString().ToLowerInvariant()">@slot.Status.GetDisplayName()</span></span>
+                            <span><span class="booking-badge payment-@slot.PaymentStatus.ToString().ToLowerInvariant()">@slot.PaymentStatus.GetDisplayName()</span></span>
+                            @if (isCurrent)
+                            {
+                                <span class="bk-slot__current">Current</span>
+                            }
+                            else
+                            {
+                                <a class="bk-slot__link" asp-action="Details" asp-route-id="@slot.Id" title="Open @slot.BookingNumber"><i class="bi bi-arrow-up-right"></i></a>
+                            }
+                        </div>
+                    }
+                </div>
+            </details>
+        </section>
+    }
+
+    <section class="bk-panel bk-panel--facts">
+        <div class="bk-facts">
             <div><span>Court</span><strong>@Model.CourtName</strong><small>@Model.FacilityName</small></div>
             <div><span>Sport</span><strong>@Model.SportName</strong><small>@Model.DurationMinutes min</small></div>
-            <div><span>Date</span><strong>@Model.BookingDate.ToString("dd MMM yyyy")</strong><small>@Model.StartTime.ToString("HH:mm") - @Model.EndTime.ToString("HH:mm")</small></div>
+            <div><span>Date</span><strong>@Model.BookingDate.ToString("dd MMM yyyy")</strong><small>@Model.StartTime.ToString("HH:mm") – @Model.EndTime.ToString("HH:mm")</small></div>
             <div><span>Players</span><strong>@Model.PlayerCount</strong><small>@Model.Source.GetDisplayName()</small></div>
         </div>
     </section>
 
-    <div class="booking-summary-grid">
-        <article><span>Total Amount</span><strong>@Model.CurrencySymbol @Model.TotalAmount.ToString("N0")</strong></article>
-        <article><span>Paid Amount</span><strong>@Model.CurrencySymbol @Model.PaidAmount.ToString("N0")</strong></article>
+    <div class="bk-metrics">
+        <article><span>Total amount</span><strong>@Model.CurrencySymbol @Model.TotalAmount.ToString("N0")</strong></article>
+        <article><span>Paid amount</span><strong>@Model.CurrencySymbol @Model.PaidAmount.ToString("N0")</strong></article>
         <article><span>Balance</span><strong>@Model.CurrencySymbol @Model.BalanceAmount.ToString("N0")</strong></article>
-        <article><span>Member Discount</span><strong>@Model.CurrencySymbol @Model.MembershipDiscountAmount.ToString("N0")</strong></article>
+        <article><span>Member discount</span><strong>@Model.CurrencySymbol @Model.MembershipDiscountAmount.ToString("N0")</strong></article>
         <article><span>Duration</span><strong>@Model.DurationMinutes min</strong></article>
-        <article><span>Created By</span><strong>@Model.CreatedByName</strong></article>
+        <article><span>Created by</span><strong>@Model.CreatedByName</strong></article>
     </div>
 
     @if (Model.CanManage)
     {
-        <section class="booking-action-strip">
+        <section class="booking-action-strip bk-action-strip">
             @Html.AntiForgeryToken()
             <button class="booking-btn booking-btn-success" data-booking-action data-url="@Url.Action("Confirm", new { id = Model.Id })" data-message="Confirm this booking?" type="button"><i class="bi bi-check2-circle"></i><span>Confirm</span></button>
             <button class="booking-btn booking-btn-secondary" data-booking-action data-url="@Url.Action("CheckIn", new { id = Model.Id })" data-message="Check in this customer?" type="button"><i class="bi bi-person-check"></i><span>Check In</span></button>
@@ -61,14 +179,90 @@
         </section>
     }
 
-    <div class="booking-details-grid">
-        <section class="booking-info-card"><h2><i class="bi bi-calendar-event"></i> Booking Schedule</h2><dl><div><dt>Date</dt><dd>@Model.BookingDate.ToString("dd MMM yyyy")</dd></div><div><dt>Time</dt><dd>@Model.StartTime.ToString("HH:mm") - @Model.EndTime.ToString("HH:mm")</dd></div><div><dt>Reference</dt><dd>@(Model.ReferenceNumber ?? "Not provided")</dd></div></dl></section>
-        <section class="booking-info-card"><h2><i class="bi bi-person"></i> Customer Information</h2><dl><div><dt>Email</dt><dd>@(Model.CustomerEmail ?? "Not provided")</dd></div><div><dt>Type</dt><dd>@Model.CustomerType</dd></div><div><dt>Loyalty</dt><dd>@Model.LoyaltyPoints points</dd></div><div><dt>Outstanding</dt><dd>@Model.CurrencySymbol @Model.OutstandingBalance.ToString("N0")</dd></div></dl></section>
-        <section class="booking-info-card"><h2><i class="bi bi-person-badge"></i> Membership Benefits</h2><dl><div><dt>Membership</dt><dd>@(Model.MembershipPlanName ?? "No benefit applied")</dd></div><div><dt>Number</dt><dd>@(Model.MembershipNumber ?? "N/A")</dd></div><div><dt>Hours Applied</dt><dd>@(Model.MembershipHoursApplied ? "Yes" : "No")</dd></div></dl></section>
-        <section class="booking-info-card"><h2><i class="bi bi-wallet2"></i> Pricing Breakdown</h2><dl><div><dt>Base</dt><dd>@Model.CurrencySymbol @Model.BaseAmount.ToString("N0")</dd></div><div><dt>Membership Discount</dt><dd>@Model.CurrencySymbol @Model.MembershipDiscountAmount.ToString("N0")</dd></div><div><dt>Manual Discount</dt><dd>@Model.CurrencySymbol @Model.ManualDiscountAmount.ToString("N0")</dd></div><div><dt>Tax</dt><dd>@Model.CurrencySymbol @Model.TaxAmount.ToString("N0")</dd></div></dl></section>
-        <section class="booking-info-card"><h2><i class="bi bi-chat-square-text"></i> Notes and Requests</h2><p>@(Model.SpecialRequest ?? Model.CustomerNotes ?? Model.InternalNotes ?? "No notes or special requests recorded.")</p></section>
-        <section class="booking-info-card"><h2><i class="bi bi-clock-history"></i> Booking Lifecycle</h2><div class="booking-timeline"><span>Created: @Model.CreatedAt.ToString("dd MMM yyyy HH:mm")</span>@if (Model.ConfirmedAt.HasValue) { <span>Confirmed: @Model.ConfirmedAt.Value.ToString("dd MMM yyyy HH:mm")</span> }@if (Model.CheckedInAt.HasValue) { <span>Checked In: @Model.CheckedInAt.Value.ToString("dd MMM yyyy HH:mm")</span> }@if (Model.CompletedAt.HasValue) { <span>Completed: @Model.CompletedAt.Value.ToString("dd MMM yyyy HH:mm")</span> }@if (Model.CancelledAt.HasValue) { <span>Cancelled: @Model.CancelledAt.Value.ToString("dd MMM yyyy HH:mm")</span> }</div></section>
-        <section class="booking-info-card"><h2><i class="bi bi-shield-check"></i> Audit Information</h2><dl><div><dt>Created By</dt><dd>@Model.CreatedByName</dd></div><div><dt>Created</dt><dd>@Model.CreatedAt.ToString("dd MMM yyyy HH:mm")</dd></div><div><dt>Updated</dt><dd>@(Model.UpdatedAt?.ToString("dd MMM yyyy HH:mm") ?? "Not updated")</dd></div></dl></section>
+    <div class="bk-detail-grid">
+        <section class="bk-panel">
+            <div class="bk-panel__head">
+                <span class="bk-panel__icon"><i class="bi bi-calendar-event"></i></span>
+                <div><h2>Booking schedule</h2><p>Session timing and reference details.</p></div>
+            </div>
+            <dl class="bk-rows">
+                <div><dt>Date</dt><dd>@Model.BookingDate.ToString("dddd, dd MMM yyyy")</dd></div>
+                <div><dt>Time</dt><dd>@Model.StartTime.ToString("HH:mm") – @Model.EndTime.ToString("HH:mm")</dd></div>
+                <div><dt>Reference</dt><dd>@(Model.ReferenceNumber ?? "Not provided")</dd></div>
+            </dl>
+        </section>
+
+        <section class="bk-panel">
+            <div class="bk-panel__head">
+                <span class="bk-panel__icon"><i class="bi bi-person"></i></span>
+                <div><h2>Customer information</h2><p>Contact and account context.</p></div>
+            </div>
+            <dl class="bk-rows">
+                <div><dt>Email</dt><dd>@(Model.CustomerEmail ?? "Not provided")</dd></div>
+                <div><dt>Type</dt><dd>@Model.CustomerType</dd></div>
+                <div><dt>Loyalty</dt><dd>@Model.LoyaltyPoints points</dd></div>
+                <div><dt>Outstanding</dt><dd>@Model.CurrencySymbol @Model.OutstandingBalance.ToString("N0")</dd></div>
+            </dl>
+        </section>
+
+        <section class="bk-panel">
+            <div class="bk-panel__head">
+                <span class="bk-panel__icon"><i class="bi bi-person-badge"></i></span>
+                <div><h2>Membership benefits</h2><p>Plan privileges applied to this booking.</p></div>
+            </div>
+            <dl class="bk-rows">
+                <div><dt>Membership</dt><dd>@(Model.MembershipPlanName ?? "No benefit applied")</dd></div>
+                <div><dt>Number</dt><dd>@(Model.MembershipNumber ?? "N/A")</dd></div>
+                <div><dt>Hours applied</dt><dd>@(Model.MembershipHoursApplied ? "Yes" : "No")</dd></div>
+            </dl>
+        </section>
+
+        <section class="bk-panel">
+            <div class="bk-panel__head">
+                <span class="bk-panel__icon"><i class="bi bi-wallet2"></i></span>
+                <div><h2>Pricing breakdown</h2><p>How this booking amount was calculated.</p></div>
+            </div>
+            <dl class="bk-rows">
+                <div><dt>Base</dt><dd>@Model.CurrencySymbol @Model.BaseAmount.ToString("N0")</dd></div>
+                <div><dt>Membership discount</dt><dd>@Model.CurrencySymbol @Model.MembershipDiscountAmount.ToString("N0")</dd></div>
+                <div><dt>Manual discount</dt><dd>@Model.CurrencySymbol @Model.ManualDiscountAmount.ToString("N0")</dd></div>
+                <div><dt>Tax</dt><dd>@Model.CurrencySymbol @Model.TaxAmount.ToString("N0")</dd></div>
+            </dl>
+        </section>
+
+        <section class="bk-panel bk-panel--wide">
+            <div class="bk-panel__head">
+                <span class="bk-panel__icon"><i class="bi bi-chat-square-text"></i></span>
+                <div><h2>Notes and requests</h2><p>Customer and internal notes for this session.</p></div>
+            </div>
+            <p class="bk-notes">@(Model.SpecialRequest ?? Model.CustomerNotes ?? Model.InternalNotes ?? "No notes or special requests recorded.")</p>
+        </section>
+
+        <section class="bk-panel">
+            <div class="bk-panel__head">
+                <span class="bk-panel__icon"><i class="bi bi-clock-history"></i></span>
+                <div><h2>Booking lifecycle</h2><p>Status changes recorded on this booking.</p></div>
+            </div>
+            <div class="bk-timeline">
+                <span><i class="bi bi-plus-circle"></i> Created: @Model.CreatedAt.ToString("dd MMM yyyy HH:mm")</span>
+                @if (Model.ConfirmedAt.HasValue) { <span><i class="bi bi-check2-circle"></i> Confirmed: @Model.ConfirmedAt.Value.ToString("dd MMM yyyy HH:mm")</span> }
+                @if (Model.CheckedInAt.HasValue) { <span><i class="bi bi-person-check"></i> Checked in: @Model.CheckedInAt.Value.ToString("dd MMM yyyy HH:mm")</span> }
+                @if (Model.CompletedAt.HasValue) { <span><i class="bi bi-trophy"></i> Completed: @Model.CompletedAt.Value.ToString("dd MMM yyyy HH:mm")</span> }
+                @if (Model.CancelledAt.HasValue) { <span><i class="bi bi-x-circle"></i> Cancelled: @Model.CancelledAt.Value.ToString("dd MMM yyyy HH:mm")</span> }
+            </div>
+        </section>
+
+        <section class="bk-panel">
+            <div class="bk-panel__head">
+                <span class="bk-panel__icon"><i class="bi bi-shield-check"></i></span>
+                <div><h2>Audit information</h2><p>Record ownership and last update.</p></div>
+            </div>
+            <dl class="bk-rows">
+                <div><dt>Created by</dt><dd>@Model.CreatedByName</dd></div>
+                <div><dt>Created</dt><dd>@Model.CreatedAt.ToString("dd MMM yyyy HH:mm")</dd></div>
+                <div><dt>Updated</dt><dd>@(Model.UpdatedAt?.ToString("dd MMM yyyy HH:mm") ?? "Not updated")</dd></div>
+            </dl>
+        </section>
     </div>
 </section>
 

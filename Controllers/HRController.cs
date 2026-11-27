@@ -397,10 +397,10 @@ namespace GameHub.Controllers
                 Kpi(
                     "Upcoming Interviews", upcomingInterviews.ToString(CultureInfo.InvariantCulture),
                     nextInterview.HasValue
-                        ? $"Next on {nextInterview.Value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)} · {interviewsThisWeek} this week"
-                        : $"Nothing scheduled · {interviewsThisWeek} this week",
+                        ? $"Next on {nextInterview.Value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)} · {interviewsThisWeek} in next 7 days"
+                        : $"Nothing scheduled · {interviewsThisWeek} in next 7 days",
                     "bi-calendar-event", "info",
-                    $"{interviewsThisWeek} this week",
+                    $"{interviewsThisWeek} in next 7 days",
                     "neutral", "bi-calendar-week"),
                 Kpi(
                     "Pending HR Actions", pendingHrActions.ToString(CultureInfo.InvariantCulture),

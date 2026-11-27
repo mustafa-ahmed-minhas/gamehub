@@ -429,6 +429,232 @@ namespace GameHub.Services.Implementations
             return (salesOrder, salesInvoice, payment);
         }
 
+        public async Task<(SalesOrder SalesOrder, SalesInvoice Invoice, Payment Payment)?> CreateSalesRecordsForApprovedBookingGroupAsync(
+            int bookingGroupId,
+            int approvedByUserId,
+            string? approvalComments = null)
+        {
+            var group = await _dbContext.BookingGroups
+                .Include(x => x.Customer)
+                .Include(x => x.PaymentTransaction)
+                .Include(x => x.Bookings).ThenInclude(x => x.Court).ThenInclude(x => x.Facility)
+                .Include(x => x.Bookings).ThenInclude(x => x.Court).ThenInclude(x => x.Sport)
+                .Include(x => x.Bookings).ThenInclude(x => x.Sport)
+                .Include(x => x.Bookings).ThenInclude(x => x.Facility)
+                .FirstOrDefaultAsync(x => x.Id == bookingGroupId);
+
+            if (group == null)
+                throw new InvalidOperationException("Booking group not found.");
+
+            var bookings = group.Bookings
+                .Where(x => x.IsActive)
+                .OrderBy(x => x.BookingDate).ThenBy(x => x.StartTime)
+                .ToList();
+
+            if (bookings.Count == 0)
+                throw new InvalidOperationException("Booking group has no active slots.");
+
+            if (bookings.Any(x => x.Status != BookingStatus.Confirmed))
+                throw new InvalidOperationException("All bookings in the group must be in Confirmed status.");
+
+            // Sibling slots reach the shared payment through the group or their receipt.
+            var paymentTransaction = group.PaymentTransaction
+                ?? await _dbContext.PaymentReceipts
+                    .Where(x => bookings.Select(b => b.Id).Contains(x.BookingId))
+                    .Select(x => x.PaymentTransaction)
+                    .FirstOrDefaultAsync();
+
+            if (paymentTransaction == null || paymentTransaction.Status != PaymentTransactionStatus.Succeeded)
+                throw new InvalidOperationException("Payment transaction not found or not succeeded.");
+
+            if (group.SalesOrderId.HasValue)
+            {
+                var existingOrder = await _dbContext.SalesOrders
+                    .Include(x => x.Items)
+                    .FirstOrDefaultAsync(x => x.Id == group.SalesOrderId.Value);
+                if (existingOrder != null)
+                {
+                    var existingInvoice = existingOrder.InvoiceCreated
+                        ? await _dbContext.SalesInvoices.Include(x => x.Items).FirstOrDefaultAsync(x => x.Id == existingOrder.InvoiceId)
+                        : null;
+                    var existingPayment = existingInvoice != null
+                        ? await _dbContext.Payments.Include(x => x.Allocations).FirstOrDefaultAsync(x => x.InvoiceId == existingInvoice.Id)
+                        : null;
+                    return (existingOrder, existingInvoice!, existingPayment!);
+                }
+            }
+
+            if (bookings.Any(x => x.SalesOrderId.HasValue))
+                throw new InvalidOperationException("A slot in this group already has individual financial records. The group cannot be invoiced twice.");
+
+            var settings = await GetSettingsAsync();
+            var now = DateTime.UtcNow;
+
+            var subtotal = Math.Round(bookings.Sum(x => x.BaseAmount), 2);
+            var discountTotal = Math.Round(bookings.Sum(x => x.MembershipDiscountAmount + x.ManualDiscountAmount), 2);
+            var taxTotal = Math.Round(bookings.Sum(x => x.TaxAmount), 2);
+            var grandTotal = Math.Round(bookings.Sum(x => x.TotalAmount), 2);
+            var paidTotal = Math.Round(bookings.Sum(x => x.PaidAmount), 2);
+
+            var salesOrder = new SalesOrder
+            {
+                SalesOrderNumber = await GenerateSalesOrderNumberAsync(settings),
+                CustomerId = group.CustomerId,
+                AssignedToUserId = approvedByUserId,
+                OrderDate = DateOnly.FromDateTime(now),
+                ServiceStartDate = bookings.Min(x => x.BookingDate),
+                ServiceEndDate = bookings.Max(x => x.BookingDate),
+                Status = SalesOrderStatus.Confirmed,
+                ConfirmedAt = now,
+                Subject = $"Court booking group {group.GroupNumber} ({bookings.Count} slots)",
+                CustomerNotes = bookings.Select(x => x.CustomerNotes).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
+                InternalNotes = $"Auto-created from approved website booking group {group.GroupNumber}. {approvalComments ?? string.Empty}".Trim(),
+                Currency = settings.Currency,
+                CurrencySymbol = settings.CurrencySymbol ?? "Rs",
+                SourceType = "WebsiteBooking",
+                CreatedByUserId = approvedByUserId,
+                CreatedAt = now,
+                IsActive = true,
+                Subtotal = subtotal,
+                DiscountTotal = discountTotal,
+                TaxTotal = taxTotal,
+                GrandTotal = grandTotal
+            };
+
+            for (var index = 0; index < bookings.Count; index++)
+            {
+                var booking = bookings[index];
+                var lineDiscount = booking.MembershipDiscountAmount + booking.ManualDiscountAmount;
+                var description = $"{booking.Court?.Name} ({booking.Facility?.Name}) - {booking.Sport?.Name} on {booking.BookingDate:dd MMM yyyy} {booking.StartTime:HH:mm}-{booking.EndTime:HH:mm}";
+                salesOrder.Items.Add(new SalesOrderItem
+                {
+                    LineNumber = index + 1,
+                    ItemType = SalesItemType.CourtBooking,
+                    SportId = booking.SportId,
+                    FacilityId = booking.FacilityId,
+                    CourtId = booking.CourtId,
+                    Description = description,
+                    Quantity = 1,
+                    UnitOfMeasure = "Session",
+                    UnitPrice = booking.BaseAmount,
+                    DiscountPercentage = booking.BaseAmount > 0 ? Math.Round(lineDiscount / booking.BaseAmount * 100, 2) : 0,
+                    DiscountAmount = lineDiscount,
+                    TaxPercentage = settings.TaxPercentage,
+                    TaxAmount = booking.TaxAmount,
+                    LineSubtotal = booking.BaseAmount,
+                    LineTotal = booking.TotalAmount,
+                    ServiceDate = booking.BookingDate,
+                    StartTime = booking.StartTime,
+                    EndTime = booking.EndTime,
+                    DisplayOrder = index + 1,
+                    CreatedAt = now
+                });
+            }
+
+            _dbContext.SalesOrders.Add(salesOrder);
+            await _dbContext.SaveChangesAsync();
+
+            group.SalesOrderId = salesOrder.Id;
+
+            var salesInvoice = new SalesInvoice
+            {
+                InvoiceNumber = await GenerateInvoiceNumberAsync(settings),
+                SourceType = InvoiceSourceType.WebsiteBooking,
+                SalesOrderId = salesOrder.Id,
+                CustomerId = group.CustomerId,
+                InvoiceDate = DateOnly.FromDateTime(now),
+                DueDate = DateOnly.FromDateTime(now),
+                Subject = salesOrder.Subject,
+                CustomerNotes = salesOrder.CustomerNotes,
+                InternalNotes = $"Auto-created from approved website booking group {group.GroupNumber}.",
+                Currency = settings.Currency,
+                CurrencySymbol = settings.CurrencySymbol ?? "Rs",
+                Status = InvoiceStatus.Issued,
+                IssuedAt = now,
+                IsLocked = true,
+                CreatedByUserId = approvedByUserId,
+                CreatedAt = now,
+                IsActive = true,
+                Subtotal = subtotal,
+                DiscountTotal = discountTotal,
+                TaxTotal = taxTotal,
+                AdjustmentAmount = 0,
+                GrandTotal = grandTotal,
+                PaidAmount = paidTotal,
+                OutstandingAmount = Math.Round(grandTotal - paidTotal, 2)
+            };
+
+            foreach (var orderItem in salesOrder.Items)
+            {
+                salesInvoice.Items.Add(new SalesInvoiceItem
+                {
+                    LineNumber = orderItem.LineNumber,
+                    ItemType = orderItem.ItemType,
+                    SportId = orderItem.SportId,
+                    FacilityId = orderItem.FacilityId,
+                    CourtId = orderItem.CourtId,
+                    Description = orderItem.Description,
+                    Quantity = orderItem.Quantity,
+                    UnitOfMeasure = orderItem.UnitOfMeasure,
+                    UnitPrice = orderItem.UnitPrice,
+                    DiscountPercentage = orderItem.DiscountPercentage,
+                    DiscountAmount = orderItem.DiscountAmount,
+                    TaxPercentage = orderItem.TaxPercentage,
+                    TaxAmount = orderItem.TaxAmount,
+                    LineSubtotal = orderItem.LineSubtotal,
+                    LineTotal = orderItem.LineTotal,
+                    ServiceDate = orderItem.ServiceDate,
+                    StartTime = orderItem.StartTime,
+                    EndTime = orderItem.EndTime,
+                    DisplayOrder = orderItem.DisplayOrder,
+                    CreatedAt = now
+                });
+            }
+
+            _dbContext.SalesInvoices.Add(salesInvoice);
+            await _dbContext.SaveChangesAsync();
+
+            salesOrder.InvoiceCreated = true;
+            salesOrder.InvoiceId = salesInvoice.Id;
+            salesOrder.UpdatedAt = now;
+            salesOrder.UpdatedByUserId = approvedByUserId;
+
+            var payment = new Payment
+            {
+                PaymentNumber = await GeneratePaymentNumberAsync(),
+                InvoiceId = salesInvoice.Id,
+                CustomerId = group.CustomerId,
+                PaymentDate = DateOnly.FromDateTime(bookings.Min(x => x.PaidAt ?? now)),
+                Amount = paidTotal,
+                PaymentMethod = MapPaymentMethod(paymentTransaction.PaymentMethod),
+                ReferenceNumber = paymentTransaction.GatewayReference ?? paymentTransaction.GatewayTransactionId,
+                Notes = $"Auto-recorded from online payment transaction {paymentTransaction.TransactionNumber} for booking group {group.GroupNumber} ({bookings.Count} slots).",
+                ReceivedByUserId = approvedByUserId,
+                CreatedByUserId = approvedByUserId,
+                Currency = settings.Currency,
+                CurrencySymbol = settings.CurrencySymbol ?? "Rs",
+                Status = PaymentRecordStatus.Recorded,
+                CreatedAt = now
+            };
+
+            payment.Allocations.Add(new PaymentAllocation
+            {
+                InvoiceId = salesInvoice.Id,
+                Amount = paidTotal,
+                CreatedAt = now
+            });
+
+            _dbContext.Payments.Add(payment);
+
+            group.Customer.OutstandingBalance = Math.Max(0, Math.Round(group.Customer.OutstandingBalance - paidTotal, 2));
+
+            await RecordSalesOrderApprovalAsync(salesOrder, approvedByUserId, approvalComments, now);
+            await RecordInvoiceApprovalAsync(salesInvoice, approvedByUserId, now);
+            await RecordPaymentActivityAsync(salesInvoice, payment, approvedByUserId, now);
+
+            return (salesOrder, salesInvoice, payment);
+        }
+
         public async Task<(SalesOrder? SalesOrder, SalesInvoice? Invoice, Payment? Payment)> EnsureManualBookingSalesRecordsAsync(
             int bookingId,
             int userId)

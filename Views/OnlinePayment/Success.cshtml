@@ -3,30 +3,67 @@
     ViewData["Title"] = "Booking Confirmed";
     Layout = "_CustomerLayout";
     var receipts = ViewBag.Receipts as IReadOnlyList<GameHub.Models.Entities.PaymentReceipt> ?? Array.Empty<GameHub.Models.Entities.PaymentReceipt>();
+    var isGrouped = receipts.Count > 1;
+    var currency = Model.CurrencySymbol ?? "Rs";
 }
 <section class="payment-result success">
-    <div class="container result-panel">
+    <div class="container result-panel payment-result__panel">
         <i class="bi bi-patch-check-fill"></i>
-        <h1>Your Court Is Booked</h1>
-        <p>A reminder will appear in your account before your booking.</p>
-        <div class="result-grid">
+        <span class="payment-result__eyebrow">Payment successful</span>
+        <h1>@(isGrouped ? $"Your {receipts.Count} court sessions are booked" : "Your Court Is Booked")</h1>
+        <p>@(isGrouped ? "One payment covers your whole booking group. A reminder will appear in your account before each session." : "A reminder will appear in your account before your booking.")</p>
+
+        <div class="result-grid payment-result__facts">
             <span>Booking</span><strong>@Model.Booking?.BookingNumber</strong>
             <span>Transaction</span><strong>@Model.TransactionNumber</strong>
             <span>Receipt</span><strong>@ViewBag.ReceiptNumber</strong>
-            <span>Amount Paid</span><strong>@Model.CurrencySymbol @Model.Amount.ToString("N0")</strong>
+            <span>Amount Paid</span><strong>@currency @Model.Amount.ToString("N0")</strong>
             <span>Payment Method</span><strong>@Model.PaymentMethod.GetDisplayName()</strong>
-            <span>Status</span><strong>Confirmed / Paid</strong>
+            <span>Status</span><strong>Payment received</strong>
         </div>
-        @if (receipts.Count > 1)
+
+        @if (isGrouped)
         {
-            <div class="result-grid">
-                @foreach (var receipt in receipts)
-                {
-                    <span>@receipt.BookingNumber</span>
-                    <strong>@receipt.Booking.BookingDate.ToString("MMM dd, yyyy") · @receipt.Booking.StartTime.ToString("hh:mm tt") - @receipt.Booking.EndTime.ToString("hh:mm tt")</strong>
-                }
+            <section class="payment-group">
+                <header class="payment-group__head">
+                    <span class="payment-group__icon"><i class="bi bi-collection"></i></span>
+                    <div>
+                        <span class="payment-group__eyebrow">Multi-slot booking</span>
+                        <h2>@receipts.Count sessions confirmed in one checkout</h2>
+                        <p>@currency @Model.Amount.ToString("N0") was collected once and allocated across the sessions below.</p>
+                    </div>
+                </header>
+                <div class="payment-group__list">
+                    @foreach (var receipt in receipts)
+                    {
+                        var booking = receipt.Booking;
+                        <article class="payment-slot">
+                            <div class="payment-slot__main">
+                                <span class="payment-slot__ref">@receipt.BookingNumber</span>
+                                <strong>@(booking != null ? booking.BookingDate.ToString("ddd, dd MMM yyyy") : receipt.ReceiptDate.ToString("ddd, dd MMM yyyy"))</strong>
+                                @if (booking != null)
+                                {
+                                    <small>@booking.StartTime.ToString("hh\\:mm tt") – @booking.EndTime.ToString("hh\\:mm tt") · @booking.DurationMinutes min</small>
+                                }
+                            </div>
+                            <span class="payment-slot__amount">@currency @receipt.AmountPaid.ToString("N0")</span>
+                            @if (booking != null)
+                            {
+                                <a class="payment-slot__link" asp-controller="MyBookings" asp-action="Details" asp-route-id="@booking.Id">View session <i class="bi bi-arrow-up-right"></i></a>
+                            }
+                        </article>
+                    }
+                </div>
+            </section>
+        }
+        else if (receipts.Count == 1)
+        {
+            <div class="payment-single-note">
+                <i class="bi bi-calendar-check"></i>
+                <span>@receipts[0].BookingNumber · @(receipts[0].Booking?.BookingDate.ToString("ddd, dd MMM yyyy")) · @(receipts[0].Booking?.StartTime.ToString("hh\\:mm tt")) – @(receipts[0].Booking?.EndTime.ToString("hh\\:mm tt"))</span>
             </div>
         }
+
         <div class="result-actions">
             <a class="btn-premium" asp-controller="MyBookings" asp-action="Details" asp-route-id="@Model.BookingId">View Booking</a>
             <a class="btn-ghost-light" asp-controller="MyBookings" asp-action="Receipt" asp-route-bookingId="@Model.BookingId">Print Receipt</a>
@@ -35,4 +72,7 @@
         </div>
     </div>
 </section>
-@section Styles { <link rel="stylesheet" href="~/css/online-payment.css" asp-append-version="true" /> }
+@section Styles {
+    <link rel="stylesheet" href="~/css/online-payment.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/booking-groups.css" asp-append-version="true" />
+}

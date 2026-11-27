@@ -954,10 +954,10 @@ namespace GameHub.Controllers
             model.TotalOpenLeads = await openLeads.CountAsync();
             model.NewLeads = await _dbContext.Leads.CountAsync(x => x.Status == LeadStatus.New && x.IsActive);
             model.QualifiedLeads = await _dbContext.Leads.CountAsync(x => x.Status == LeadStatus.Qualified && x.IsActive);
-            model.ConvertedLeads = await _dbContext.Leads.CountAsync(x => x.IsConverted);
+            model.ConvertedLeads = await _dbContext.Leads.CountAsync(x => x.IsActive && x.IsConverted);
             model.UnassignedLeads = await openLeads.CountAsync(x => x.AssignedToUserId == null);
             model.NoFollowUpLeads = await openLeads.CountAsync(x => x.NextFollowUpAt == null);
-            var totalLeads = await _dbContext.Leads.CountAsync();
+            var totalLeads = await _dbContext.Leads.CountAsync(x => x.IsActive);
             model.ConversionRate = totalLeads == 0 ? 0 : Math.Round(model.ConvertedLeads * 100m / totalLeads, 1);
 
             // Opportunity metrics.

@@ -60,6 +60,8 @@ namespace GameHub.Controllers
                 .ThenByDescending(x => x.StartTime)
                 .ToListAsync();
 
+            await LoadGroupDisplayDataAsync(bookings);
+
             var settings = await GetSettingsAsync();
 
             ViewBag.Tab = NormalizeTab(tab);
@@ -97,6 +99,8 @@ namespace GameHub.Controllers
                 .FirstOrDefaultAsync(x => x.Id == id);
 
             if (booking == null) return RedirectToAction("NotFound", "Error");
+
+            await LoadGroupDisplayDataAsync(new[] { booking });
 
             var settings = await GetSettingsAsync();
 
@@ -336,6 +340,29 @@ namespace GameHub.Controllers
 
         private async Task<SystemSettings> GetSettingsAsync() =>
             await _dbContext.SystemSettings.AsNoTracking().FirstOrDefaultAsync() ?? new SystemSettings();
+
+        private async Task LoadGroupDisplayDataAsync(IReadOnlyCollection<Booking> bookings)
+        {
+            var groupIds = bookings.Where(x => x.BookingGroupId.HasValue)
+                .Select(x => x.BookingGroupId!.Value)
+                .Distinct()
+                .ToList();
+            if (groupIds.Count == 0) return;
+
+            ViewBag.BookingGroups = await _dbContext.BookingGroups.AsNoTracking()
+                .Where(x => groupIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id);
+
+            var slots = await _dbContext.Bookings.AsNoTracking()
+                .Include(x => x.Court)
+                .Include(x => x.Sport)
+                .Include(x => x.Facility)
+                .Where(x => x.BookingGroupId.HasValue && groupIds.Contains(x.BookingGroupId.Value))
+                .OrderBy(x => x.BookingDate)
+                .ThenBy(x => x.StartTime)
+                .ToListAsync();
+            ViewBag.GroupSlots = slots.ToLookup(x => x.BookingGroupId!.Value);
+        }
 
         private async Task ProcessDueRemindersAsync(int customerId)
         {

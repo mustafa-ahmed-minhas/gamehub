@@ -41,6 +41,9 @@ namespace GameHub.Migrations
                     b.Property<DateOnly>("BookingDate")
                         .HasColumnType("date");
 
+                    b.Property<int?>("BookingGroupId")
+                        .HasColumnType("int");
+
                     b.Property<string>("BookingNumber")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -208,6 +211,8 @@ namespace GameHub.Migrations
 
                     b.HasIndex("BookingDate");
 
+                    b.HasIndex("BookingGroupId");
+
                     b.HasIndex("BookingNumber")
                         .IsUnique();
 
@@ -239,6 +244,100 @@ namespace GameHub.Migrations
                         .HasFilter("[IsActive] = 1");
 
                     b.ToTable("Bookings");
+                });
+
+            modelBuilder.Entity("GameHub.Models.Entities.BookingGroup", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("ApprovedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CheckoutToken")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<DateTime?>("ConfirmedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("GETUTCDATE()");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("DiscountTotal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("GroupNumber")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<decimal>("PaidAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<int>("PaymentTransactionId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("SalesOrderId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<decimal>("Subtotal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("TaxTotal")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("GroupNumber")
+                        .IsUnique();
+
+                    b.HasIndex("PaymentTransactionId")
+                        .IsUnique()
+                        .HasFilter("[PaymentTransactionId] IS NOT NULL");
+
+                    b.HasIndex("SalesOrderId")
+                        .IsUnique()
+                        .HasFilter("[SalesOrderId] IS NOT NULL");
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("BookingGroups");
                 });
 
             modelBuilder.Entity("GameHub.Models.Entities.BookingInvoice", b =>
@@ -3143,10 +3242,10 @@ namespace GameHub.Migrations
 
                     b.HasIndex("CustomerId");
 
-                    b.HasIndex("PaymentTransactionId", "BookingId")
+                    b.HasIndex("ReceiptNumber")
                         .IsUnique();
 
-                    b.HasIndex("ReceiptNumber")
+                    b.HasIndex("PaymentTransactionId", "BookingId")
                         .IsUnique();
 
                     b.ToTable("PaymentReceipts");
@@ -5040,6 +5139,11 @@ namespace GameHub.Migrations
 
             modelBuilder.Entity("GameHub.Models.Entities.Booking", b =>
                 {
+                    b.HasOne("GameHub.Models.Entities.BookingGroup", "BookingGroup")
+                        .WithMany("Bookings")
+                        .HasForeignKey("BookingGroupId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("GameHub.Models.Entities.Court", "Court")
                         .WithMany()
                         .HasForeignKey("CourtId")
@@ -5079,6 +5183,8 @@ namespace GameHub.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("BookingGroup");
+
                     b.Navigation("Court");
 
                     b.Navigation("Customer");
@@ -5092,6 +5198,32 @@ namespace GameHub.Migrations
                     b.Navigation("SalesOrder");
 
                     b.Navigation("Sport");
+                });
+
+            modelBuilder.Entity("GameHub.Models.Entities.BookingGroup", b =>
+                {
+                    b.HasOne("GameHub.Models.Entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("GameHub.Models.Entities.PaymentTransaction", "PaymentTransaction")
+                        .WithMany()
+                        .HasForeignKey("PaymentTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("GameHub.Models.Entities.SalesOrder", "SalesOrder")
+                        .WithMany()
+                        .HasForeignKey("SalesOrderId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("PaymentTransaction");
+
+                    b.Navigation("SalesOrder");
                 });
 
             modelBuilder.Entity("GameHub.Models.Entities.BookingInvoice", b =>
@@ -6126,6 +6258,11 @@ namespace GameHub.Migrations
                     b.Navigation("ChangedByUser");
 
                     b.Navigation("TerminationRequest");
+                });
+
+            modelBuilder.Entity("GameHub.Models.Entities.BookingGroup", b =>
+                {
+                    b.Navigation("Bookings");
                 });
 
             modelBuilder.Entity("GameHub.Models.Entities.Court", b =>

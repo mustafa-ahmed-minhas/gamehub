@@ -35,16 +35,21 @@ namespace GameHub.Controllers
 
             var postings = await _dbContext.JobPostings
                 .AsNoTracking()
+                .Where(posting => posting.IsActive)
                 .OrderByDescending(posting => posting.CreatedAt)
                 .ToListAsync();
 
             var openCount = await _dbContext.JobPostings
                 .AsNoTracking()
-                .CountAsync(posting => posting.Status == JobPostingStatus.Open && posting.ApplicationDeadline >= today);
-            var applicationsCount = await _dbContext.JobApplications.AsNoTracking().CountAsync();
+                .CountAsync(posting => posting.IsActive
+                    && posting.Status == JobPostingStatus.Open
+                    && posting.ApplicationDeadline >= today);
+            var applicationsCount = await _dbContext.JobApplications.AsNoTracking()
+                .CountAsync(application => application.IsActive);
             var expiringSoon = await _dbContext.JobPostings
                 .AsNoTracking()
-                .CountAsync(posting => posting.Status == JobPostingStatus.Open
+                .CountAsync(posting => posting.IsActive
+                    && posting.Status == JobPostingStatus.Open
                     && posting.ApplicationDeadline >= today
                     && posting.ApplicationDeadline <= expiresSoonDate);
 

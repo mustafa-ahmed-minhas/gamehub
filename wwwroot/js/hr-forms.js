@@ -32,17 +32,34 @@
     const initSkillsInput = (field) => {
         const entry = q("[data-skills-entry]", field);
         const addButton = q("[data-skills-add]", field);
-        const list = q("[data-skills-list]", field);
-        const message = q("[data-skills-message]", field);
+        // The chip list and message are siblings of the input row, both inside the field label.
+        const scope = field.closest(".hr-form-wide") ?? field.parentElement ?? field;
+        const list = q("[data-skills-list]", scope);
+        const message = q("[data-skills-message]", scope);
         if (!entry || !list) return;
 
         const existing = new Set(qa('[data-chip] input[type="hidden"]', list).map(input => input.value.toLowerCase()));
+
+        const notifyChange = () => list.closest("form")?.dispatchEvent(new Event("change", { bubbles: true }));
 
         const showMessage = (text) => {
             if (!message) return;
             message.textContent = text;
             setTimeout(() => { message.textContent = ""; }, 2600);
         };
+
+        // Delegated so server-rendered chips work too, and the duplicate set stays in sync.
+        list.addEventListener("click", (event) => {
+            const removeButton = event.target.closest("[data-chip-remove]");
+            if (!removeButton) return;
+            event.preventDefault();
+            const chip = removeButton.closest("[data-chip]");
+            if (!chip) return;
+            const hidden = q('input[type="hidden"]', chip);
+            if (hidden) existing.delete(hidden.value.toLowerCase());
+            chip.remove();
+            notifyChange();
+        });
 
         const addChip = (value) => {
             const skill = value.trim().replace(/\s+/g, " ");
@@ -66,11 +83,6 @@
             remove.setAttribute("data-chip-remove", "");
             remove.setAttribute("aria-label", "Remove skill");
             remove.innerHTML = "&times;";
-            remove.addEventListener("click", () => {
-                chip.remove();
-                existing.delete(key);
-                list.closest("form")?.dispatchEvent(new Event("change", { bubbles: true }));
-            });
             const hidden = document.createElement("input");
             hidden.type = "hidden";
             hidden.name = "RequiredSkills";
@@ -78,7 +90,7 @@
             chip.append(label, remove, hidden);
             list.appendChild(chip);
             existing.add(key);
-            list.closest("form")?.dispatchEvent(new Event("change", { bubbles: true }));
+            notifyChange();
         };
 
         addButton?.addEventListener("click", () => {

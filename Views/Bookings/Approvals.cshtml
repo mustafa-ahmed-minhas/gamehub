@@ -7,10 +7,27 @@
     ViewData["BookingGuidanceRail"] = false;
     ViewData["PendingApprovals"] = Model.TotalRecords;
     ViewData["PendingValue"] = Model.CurrencySymbol + " " + Model.Items.Where(x => x.PaymentStatus == PaymentStatus.Paid).Sum(x => x.TotalAmount).ToString("N0");
+
+    string JoinCourts(IEnumerable<string> names)
+    {
+        var list = names.Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();
+        if (list.Count == 0) return "—";
+        return list.Count <= 2 ? string.Join(" · ", list) : string.Join(" · ", list.Take(2)) + $" +{list.Count - 2}";
+    }
+
+    string DateRange(IEnumerable<DateOnly> dates)
+    {
+        var ordered = dates.OrderBy(d => d).ToList();
+        if (ordered.Count == 0) return "—";
+        return ordered.First() == ordered.Last()
+            ? ordered.First().ToString("dd MMM yyyy")
+            : $"{ordered.First().ToString("dd MMM")} – {ordered.Last().ToString("dd MMM yyyy")}";
+    }
 }
 
 @section Styles {
     <link rel="stylesheet" href="~/css/crm.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/booking-groups.css" asp-append-version="true" />
     <style>
         .admin-action-button,
         .admin-secondary-button,
@@ -147,100 +164,166 @@
         }
         else
         {
-            <div class="crm-leads-table-card membership-workspace-card">
-                <div class="crm-leads-table-wrap membership-table-wrap">
-                    <table class="crm-leads-table crm-data-grid">
-                        <thead>
-                            <tr>
-                                <th style="width: 14%;">Booking</th>
-                                <th style="width: 18%;">Customer</th>
-                                <th style="width: 14%;">Date & Time</th>
-                                <th style="width: 16%;">Court / Sport</th>
-                                <th style="width: 8%;">Duration</th>
-                                <th style="width: 10%;">Amount</th>
-                                <th style="width: 8%;">Payment</th>
-                                <th style="width: 12%;">Gateway Ref</th>
-                                <th style="width: 12%;">Created</th>
-                                <th style="width: 10%;">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var item in Model.Items)
-                            {
-                                <tr>
-                                    <td data-label="Booking">
-                                        <div class="crm-person-cell">
-                                            <span class="crm-mini-avatar">@item.BookingNumber[0]</span>
-                                            <div>
-                                                <strong>@item.BookingNumber</strong>
-                                                <small>@item.CreatedAt.ToString("dd MMM yyyy HH:mm")</small>
-                                            </div>
+            <div class="approval-stack">
+                @foreach (var item in Model.Items)
+                {
+                    if (item.IsGrouped)
+                    {
+                        var slotDates = item.Slots.Select(s => s.BookingDate);
+                        var totalMinutes = item.Slots.Sum(s => s.DurationMinutes);
+                        var courts = JoinCourts(item.Slots.Select(s => s.CourtName));
+                        var sports = JoinCourts(item.Slots.Select(s => s.SportName));
+
+                        <article class="approval-item approval-item--group">
+                            <div class="approval-item__head">
+                                <div class="approval-item__title">
+                                    <span class="approval-item__icon"><i class="bi bi-collection"></i></span>
+                                    <div>
+                                        <span class="approval-item__eyebrow">Multi-slot booking group</span>
+                                        <h2>
+                                            @item.GroupNumber
+                                            <span class="approval-pill">@item.Slots.Count slots</span>
+                                        </h2>
+                                        <p><i class="bi bi-person"></i> @item.CustomerName <span>·</span> @item.CustomerCode @if (!string.IsNullOrWhiteSpace(item.CustomerPhone)) { <span>·</span> @item.CustomerPhone }</p>
+                                    </div>
+                                </div>
+                                <div class="approval-item__status">
+                                    <span class="booking-badge payment-@item.PaymentStatus.ToString().ToLowerInvariant()">@item.PaymentStatus.GetDisplayName()</span>
+                                    @if (!string.IsNullOrWhiteSpace(item.GatewayReference) || !string.IsNullOrWhiteSpace(item.GatewayTransactionId))
+                                    {
+                                        <code class="approval-ref"><i class="bi bi-credit-card-2-front"></i> @(item.GatewayReference ?? item.GatewayTransactionId)</code>
+                                    }
+                                    <small>Submitted @item.CreatedAt.ToString("dd MMM yyyy · HH:mm")</small>
+                                </div>
+                                <div class="approval-item__actions">
+                                    <a class="admin-secondary-button" asp-action="Details" asp-route-id="@item.Id" title="View group details"><i class="bi bi-eye"></i> View</a>
+                                    <form method="post" asp-action="ApproveBooking" asp-route-id="@item.Id" class="d-inline" data-booking-action data-message="@($"Approve all {item.Slots.Count} slots in group {item.GroupNumber}? This creates one consolidated invoice and payment.")">
+                                        <button type="submit" class="crm-convert-pill" title="Approve group" aria-label="Approve group @item.GroupNumber"><i class="bi bi-check2-circle"></i> Approve group</button>
+                                        <input type="hidden" name="comments" value="" />
+                                    </form>
+                                    <form method="post" asp-action="RejectBooking" asp-route-id="@item.Id" class="d-inline" data-booking-action data-message="@($"Reject all {item.Slots.Count} slots in group {item.GroupNumber}? The group is cancelled and refunds are initiated.")" data-reason="true" data-reason-placeholder="Enter rejection reason (min 10 characters)">
+                                        <button type="submit" class="crm-convert-pill danger" title="Reject group" aria-label="Reject group @item.GroupNumber"><i class="bi bi-x-circle"></i> Reject group</button>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <div class="approval-item__summary">
+                                <div class="approval-fact">
+                                    <span>Schedule</span>
+                                    <strong>@DateRange(slotDates)</strong>
+                                    <small>@totalMinutes min in total</small>
+                                </div>
+                                <div class="approval-fact">
+                                    <span>Sessions</span>
+                                    <strong>@item.Slots.Count slots</strong>
+                                    <small>One approval action</small>
+                                </div>
+                                <div class="approval-fact">
+                                    <span>Combined total</span>
+                                    <strong>@Model.CurrencySymbol @item.TotalAmount.ToString("N0")</strong>
+                                    <small>Paid @Model.CurrencySymbol @item.PaidAmount.ToString("N0")</small>
+                                </div>
+                                <div class="approval-fact">
+                                    <span>Courts</span>
+                                    <strong>@courts</strong>
+                                    <small>@sports</small>
+                                </div>
+                            </div>
+
+                            <details class="approval-breakdown">
+                                <summary>
+                                    <span><i class="bi bi-grid-3x3-gap"></i> Slot breakdown</span>
+                                    <small>Review each booking before approving</small>
+                                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                </summary>
+                                <div class="approval-slot-list">
+                                    <div class="approval-slot approval-slot--head">
+                                        <span>Booking</span><span>Date & time</span><span>Court / sport</span><span>Amount</span><span>Status</span><span>Payment</span><span></span>
+                                    </div>
+                                    @foreach (var slot in item.Slots)
+                                    {
+                                        <div class="approval-slot">
+                                            <span class="approval-slot__ref">@slot.BookingNumber</span>
+                                            <span class="approval-slot__when">
+                                                <strong>@slot.BookingDate.ToString("dd MMM yyyy")</strong>
+                                                <small>@slot.StartTime.ToString("HH:mm") – @slot.EndTime.ToString("HH:mm") · @slot.DurationMinutes min</small>
+                                            </span>
+                                            <span class="approval-slot__venue">
+                                                <strong>@slot.CourtName</strong>
+                                                <small>@slot.SportName · @slot.FacilityName</small>
+                                            </span>
+                                            <span class="approval-slot__amount">@Model.CurrencySymbol @slot.TotalAmount.ToString("N0")</span>
+                                            <span><span class="booking-badge status-@slot.Status.ToString().ToLowerInvariant()">@slot.Status.GetDisplayName()</span></span>
+                                            <span><span class="booking-badge payment-@slot.PaymentStatus.ToString().ToLowerInvariant()">@slot.PaymentStatus.GetDisplayName()</span></span>
+                                            <a class="membership-icon-button" asp-action="Details" asp-route-id="@slot.Id" title="View slot" aria-label="View slot @slot.BookingNumber"><i class="bi bi-arrow-up-right"></i></a>
                                         </div>
-                                    </td>
-                                    <td data-label="Customer">
-                                        <div class="crm-person-cell">
-                                            <span class="crm-mini-avatar">@(item.CustomerName.Length > 0 ? char.ToUpper(item.CustomerName[0]) : "?")</span>
-                                            <div>
-                                                <strong>@item.CustomerName</strong>
-                                                <small>@item.CustomerCode @(!string.IsNullOrWhiteSpace(item.CustomerPhone) ? "â€¢ " + item.CustomerPhone : "")</small>
-                                                @if (!string.IsNullOrWhiteSpace(item.CustomerEmail)) { <small>@item.CustomerEmail</small> }
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td data-label="Date & Time">
-                                        <strong>@item.BookingDate.ToString("dd MMM yyyy")</strong>
-                                        <small>@item.StartTime.ToString("HH:mm") - @item.EndTime.ToString("HH:mm")</small>
-                                    </td>
-                                    <td data-label="Court / Sport">
-                                        <strong>@item.CourtName</strong>
-                                        <small>@item.FacilityName â€¢ @item.SportName</small>
-                                    </td>
-                                    <td data-label="Duration">
-                                        <strong>@item.DurationMinutes min</strong>
-                                        <small>@item.PlayerCount player(s)</small>
-                                    </td>
-                                    <td data-label="Amount">
-                                        <strong>@Model.CurrencySymbol @item.TotalAmount.ToString("N0")</strong>
-                                        <small>Paid @Model.CurrencySymbol @item.PaidAmount.ToString("N0")</small>
-                                    </td>
-                                    <td data-label="Payment">
-                                        <span class="membership-status-badge crm-lead-badge payment-@item.PaymentStatus.ToString().ToLowerInvariant()"><i></i>@item.PaymentStatus.GetDisplayName()</span>
-                                    </td>
-                                    <td data-label="Gateway Ref">
-                                        @if (!string.IsNullOrWhiteSpace(item.GatewayReference))
-                                        {
-                                            <code class="crm-source-code">@item.GatewayReference</code>
-                                        }
-                                        else if (!string.IsNullOrWhiteSpace(item.GatewayTransactionId))
-                                        {
-                                            <code class="crm-source-code">@item.GatewayTransactionId</code>
-                                        }
-                                        else
-                                        {
-                                            <span class="crm-muted">â€”</span>
-                                        }
-                                    </td>
-                                    <td data-label="Created"><small class="crm-muted">@item.CreatedAt.ToString("dd MMM yyyy HH:mm")</small></td>
-                                    <td data-label="Actions">
-                                        <div class="membership-action-menu crm-lead-actions">
-                                            <a class="membership-icon-button" asp-action="Details" asp-route-id="@item.Id" title="View Details" aria-label="View booking @item.BookingNumber"><i class="bi bi-eye"></i></a>
-                                            <form method="post" asp-action="ApproveBooking" asp-route-id="@item.Id" class="d-inline" data-booking-action data-message="Approve this booking? This will confirm the reservation.">
-                                                <button type="submit" class="crm-convert-pill" title="Approve" aria-label="Approve booking @item.BookingNumber"><i class="bi bi-check2-circle"></i> Approve</button>
-                                                <input type="hidden" name="comments" value="" />
-                                            </form>
-                                            <form method="post" asp-action="RejectBooking" asp-route-id="@item.Id" class="d-inline" data-booking-action data-message="Reject this booking? This will cancel the reservation and notify the customer." data-reason="true" data-reason-placeholder="Enter rejection reason (min 10 characters)">
-                                                <button type="submit" class="crm-convert-pill danger" title="Reject" aria-label="Reject booking @item.BookingNumber"><i class="bi bi-x-circle"></i> Reject</button>
-                                            </form>
-                                        </div>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
+                                    }
+                                </div>
+                            </details>
+                            <p class="approval-item__hint"><i class="bi bi-info-circle"></i> Approving confirms all @item.Slots.Count slots and generates one sales order, invoice and payment for the group.</p>
+                        </article>
+                    }
+                    else
+                    {
+                        <article class="approval-item approval-item--single">
+                            <div class="approval-item__head">
+                                <div class="approval-item__title">
+                                    <span class="approval-item__icon approval-item__icon--single"><i class="bi bi-calendar-check"></i></span>
+                                    <div>
+                                        <span class="approval-item__eyebrow">Single-session booking</span>
+                                        <h2>@item.BookingNumber</h2>
+                                        <p><i class="bi bi-person"></i> @item.CustomerName <span>·</span> @item.CustomerCode @if (!string.IsNullOrWhiteSpace(item.CustomerPhone)) { <span>·</span> @item.CustomerPhone }</p>
+                                    </div>
+                                </div>
+                                <div class="approval-item__status">
+                                    <span class="booking-badge payment-@item.PaymentStatus.ToString().ToLowerInvariant()">@item.PaymentStatus.GetDisplayName()</span>
+                                    @if (!string.IsNullOrWhiteSpace(item.GatewayReference) || !string.IsNullOrWhiteSpace(item.GatewayTransactionId))
+                                    {
+                                        <code class="approval-ref"><i class="bi bi-credit-card-2-front"></i> @(item.GatewayReference ?? item.GatewayTransactionId)</code>
+                                    }
+                                    <small>Submitted @item.CreatedAt.ToString("dd MMM yyyy · HH:mm")</small>
+                                </div>
+                                <div class="approval-item__actions">
+                                    <a class="admin-secondary-button" asp-action="Details" asp-route-id="@item.Id" title="View details"><i class="bi bi-eye"></i> View</a>
+                                    <form method="post" asp-action="ApproveBooking" asp-route-id="@item.Id" class="d-inline" data-booking-action data-message="Approve this booking? This will confirm the reservation.">
+                                        <button type="submit" class="crm-convert-pill" title="Approve" aria-label="Approve booking @item.BookingNumber"><i class="bi bi-check2-circle"></i> Approve</button>
+                                        <input type="hidden" name="comments" value="" />
+                                    </form>
+                                    <form method="post" asp-action="RejectBooking" asp-route-id="@item.Id" class="d-inline" data-booking-action data-message="Reject this booking? This will cancel the reservation and notify the customer." data-reason="true" data-reason-placeholder="Enter rejection reason (min 10 characters)">
+                                        <button type="submit" class="crm-convert-pill danger" title="Reject" aria-label="Reject booking @item.BookingNumber"><i class="bi bi-x-circle"></i> Reject</button>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <div class="approval-item__summary approval-item__summary--single">
+                                <div class="approval-fact">
+                                    <span>Date & time</span>
+                                    <strong>@item.BookingDate.ToString("dd MMM yyyy")</strong>
+                                    <small>@item.StartTime.ToString("HH:mm") – @item.EndTime.ToString("HH:mm")</small>
+                                </div>
+                                <div class="approval-fact">
+                                    <span>Court / sport</span>
+                                    <strong>@item.CourtName</strong>
+                                    <small>@item.SportName · @item.FacilityName</small>
+                                </div>
+                                <div class="approval-fact">
+                                    <span>Duration</span>
+                                    <strong>@item.DurationMinutes min</strong>
+                                    <small>@item.PlayerCount player(s)</small>
+                                </div>
+                                <div class="approval-fact">
+                                    <span>Amount</span>
+                                    <strong>@Model.CurrencySymbol @item.TotalAmount.ToString("N0")</strong>
+                                    <small>Paid @Model.CurrencySymbol @item.PaidAmount.ToString("N0")</small>
+                                </div>
+                            </div>
+                        </article>
+                    }
+                }
             </div>
+
             <div class="crm-leads-pagination membership-pagination">
-                <span>Showing @Model.StartRecord-@Model.EndRecord of @Model.TotalRecords bookings</span>
+                <span>Showing @Model.StartRecord-@Model.EndRecord of @Model.TotalRecords approval items</span>
                 <div class="pagination-controls">
                     @foreach (var link in Model.PaginationLinks)
                     {
@@ -260,16 +343,16 @@
     <partial name="_GuidancePanel" />
 </div>
 
-    <div class="booking-modal" data-booking-modal hidden>
-        <div>
-            <button type="button" data-booking-modal-close><i class="bi bi-x-lg"></i></button>
-            <h3>Confirm Action</h3>
-            <p data-booking-modal-message>Are you sure?</p>
-            <textarea data-booking-modal-reason placeholder="Enter reason" data-char-count="true"></textarea>
-            <div data-char-counter class="crm-muted" style="font-size: 0.75rem; margin-top: 0.25rem;"></div>
-            <button class="crm-premium-button" type="button" data-booking-modal-confirm>Confirm</button>
-        </div>
+<div class="booking-modal" data-booking-modal hidden>
+    <div>
+        <button type="button" data-booking-modal-close><i class="bi bi-x-lg"></i></button>
+        <h3>Confirm Action</h3>
+        <p data-booking-modal-message>Are you sure?</p>
+        <textarea data-booking-modal-reason placeholder="Enter reason" data-char-count="true"></textarea>
+        <div data-char-counter class="crm-muted" style="font-size: 0.75rem; margin-top: 0.25rem;"></div>
+        <button class="crm-premium-button" type="button" data-booking-modal-confirm>Confirm</button>
     </div>
+</div>
 
 @section Scripts {
     <script>

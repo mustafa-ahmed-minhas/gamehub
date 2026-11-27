@@ -140,6 +140,7 @@ namespace GameHub.Services.Implementations
         {
             var refund = await _dbContext.PaymentRefunds
                 .Include(x => x.PaymentTransaction)
+                .Include(x => x.Payment).ThenInclude(x => x!.Invoice).ThenInclude(x => x.Customer)
                 .Include(x => x.Booking).ThenInclude(x => x.Customer)
                 .FirstOrDefaultAsync(x => x.Id == refundId);
 
@@ -236,6 +237,39 @@ namespace GameHub.Services.Implementations
             if (isFullRefund)
             {
                 await RestoreMembershipHoursAsync(refund.BookingId);
+                refund.Booking.PaymentStatus = PaymentStatus.Refunded;
+                refund.Booking.BalanceAmount = refund.Booking.TotalAmount;
+            }
+            else
+            {
+                refund.Booking.BalanceAmount = Math.Round(refund.Booking.TotalAmount - (refund.Booking.PaidAmount - refund.Amount), 2);
+            }
+            refund.Booking.UpdatedAt = now;
+            refund.Booking.UpdatedByUserId = processedByUserId;
+
+            // When the refund is allocated against an invoice payment (group or manual), the
+            // invoice must reflect the returned amount. A single slot refund must not mark the
+            // shared Payment refunded until the whole payment has been returned.
+            if (refund.PaymentId.HasValue && refund.Payment != null)
+            {
+                var payment = refund.Payment;
+                if (await IsFullPaymentRefundAsync(refund))
+                {
+                    payment.Status = PaymentRecordStatus.Refunded;
+                }
+                payment.UpdatedAt = now;
+
+                var invoice = payment.Invoice;
+                if (invoice != null)
+                {
+                    invoice.PaidAmount = Math.Max(0, Math.Round(invoice.PaidAmount - refund.Amount, 2));
+                    invoice.OutstandingAmount = Math.Round(invoice.GrandTotal - invoice.PaidAmount, 2);
+                    invoice.Status = invoice.OutstandingAmount > 0 ? InvoiceStatus.PartiallyPaid : InvoiceStatus.Paid;
+                    invoice.UpdatedAt = now;
+                    invoice.UpdatedByUserId = processedByUserId;
+
+                    invoice.Customer.OutstandingBalance = Math.Max(0, Math.Round(invoice.Customer.OutstandingBalance + refund.Amount, 2));
+                }
             }
 
             // Record audit trail
@@ -334,8 +368,9 @@ namespace GameHub.Services.Implementations
             if (refund.PaymentId.HasValue && refund.Payment != null)
             {
                 var payment = refund.Payment;
-                // Only set Payment status to Refunded for full refunds
-                if (isFullRefund)
+                // The consolidated Payment covers every slot, so it is only marked Refunded
+                // once the completed refunds have returned the whole payment amount.
+                if (await IsFullPaymentRefundAsync(refund))
                 {
                     payment.Status = PaymentRecordStatus.Refunded;
                 }
@@ -466,6 +501,21 @@ namespace GameHub.Services.Implementations
                     && x.Id != refund.Id)
                 .SumAsync(x => (decimal?)x.Amount) ?? 0;
             return refundedBefore + refund.Amount >= refund.PaymentTransaction.Amount - 0.01m;
+        }
+
+        /// <summary>
+        /// The invoice Payment is shared by all slots of a group, so it only becomes Refunded when
+        /// the completed refunds cover the payment amount rather than a single slot's share.
+        /// </summary>
+        private async Task<bool> IsFullPaymentRefundAsync(PaymentRefund refund)
+        {
+            if (refund.Payment == null) return false;
+            var refundedBefore = await _dbContext.PaymentRefunds
+                .Where(x => x.PaymentTransactionId == refund.PaymentTransactionId
+                    && x.Status == RefundStatus.Completed
+                    && x.Id != refund.Id)
+                .SumAsync(x => (decimal?)x.Amount) ?? 0;
+            return refundedBefore + refund.Amount >= refund.Payment.Amount - 0.01m;
         }
 
         public async Task<List<PaymentRefund>> GetRefundsForBookingAsync(int bookingId)

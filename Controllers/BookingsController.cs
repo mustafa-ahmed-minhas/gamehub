@@ -61,13 +61,19 @@ namespace GameHub.Controllers
                 Status = status, PaymentStatus = paymentStatus, Source = source, DateFrom = dateFrom, DateTo = dateTo, SortBy = sortBy,
                 SortDirection = sortDirection, CurrentPage = page, PageSize = pageSize, CanManage = CanManage(), CanOperate = CanOperate(),
                 CurrencySymbol = settings.CurrencySymbol ?? "Rs",
-                TodaysBookings = await _dbContext.Bookings.CountAsync(x => x.BookingDate == today),
+                TodaysBookings = await _dbContext.Bookings.CountAsync(x => x.BookingDate == today && x.IsActive && x.Status != BookingStatus.Cancelled && x.Status != BookingStatus.NoShow),
                 Confirmed = await _dbContext.Bookings.CountAsync(x => x.Status == BookingStatus.Confirmed && x.BookingDate >= today),
                 Pending = await _dbContext.Bookings.CountAsync(x => x.Status == BookingStatus.Pending || x.Status == BookingStatus.PendingApproval),
                 InProgress = await _dbContext.Bookings.CountAsync(x => x.Status == BookingStatus.InProgress || x.Status == BookingStatus.CheckedIn),
                 CompletedToday = await _dbContext.Bookings.CountAsync(x => x.Status == BookingStatus.Completed && x.BookingDate == today),
                 Cancelled = await _dbContext.Bookings.CountAsync(x => x.Status == BookingStatus.Cancelled && x.BookingDate >= today.AddDays(-7)),
-                TodaysRevenue = await _dbContext.Bookings.Where(x => x.BookingDate == today && x.Status != BookingStatus.Cancelled && x.Status != BookingStatus.NoShow).SumAsync(x => x.PaidAmount),
+                // Revenue collected today, so this matches the dashboard and Finance overview.
+                TodaysRevenue = await _dbContext.PaymentTransactions.AsNoTracking()
+                    .Where(x => x.Status == PaymentTransactionStatus.Succeeded && x.CompletedAt != null && x.CompletedAt.Value.Date == DateTime.UtcNow.Date)
+                    .SumAsync(x => (decimal?)x.Amount) ?? 0,
+                PendingApprovals = await _bookingApprovalNotifier.GetPendingCountAsync(),
+                PendingRefunds = await _dbContext.PaymentRefunds.AsNoTracking()
+                    .CountAsync(x => x.Status == RefundStatus.Pending || x.Status == RefundStatus.Processing),
                 Sports = await _dbContext.Sports.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.DisplayOrder).Select(x => new SelectListItem(x.Name, x.Id.ToString())).ToListAsync(),
                 Facilities = await _dbContext.Facilities.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.DisplayOrder).Select(x => new SelectListItem(x.Name, x.Id.ToString())).ToListAsync(),
                 Courts = await _dbContext.Courts.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.DisplayOrder).Select(x => new SelectListItem(x.Name, x.Id.ToString())).ToListAsync(),
@@ -571,6 +577,7 @@ namespace GameHub.Controllers
                 .Include(x => x.Court).ThenInclude(x => x.Facility)
                 .Include(x => x.Sport)
                 .Include(x => x.PaymentTransaction)
+                .Include(x => x.BookingGroup).ThenInclude(x => x!.PaymentTransaction)
                 .Where(x => x.Status == BookingStatus.PendingApproval && x.IsActive);
 
             if (!string.IsNullOrWhiteSpace(search))
@@ -592,44 +599,82 @@ namespace GameHub.Controllers
             if (dateFrom.HasValue) query = query.Where(x => x.BookingDate >= dateFrom.Value);
             if (dateTo.HasValue) query = query.Where(x => x.BookingDate <= dateTo.Value);
 
-            query = sortBy switch
-            {
-                "date_desc" => query.OrderByDescending(x => x.BookingDate).ThenByDescending(x => x.StartTime),
-                "customer" => query.OrderBy(x => x.Customer.FirstName).ThenBy(x => x.Customer.LastName),
-                "court" => query.OrderBy(x => x.Court.Name),
-                "amount" => query.OrderByDescending(x => x.TotalAmount),
-                _ => query.OrderBy(x => x.BookingDate).ThenBy(x => x.StartTime)
-            };
+            // One multi-slot checkout is one approval item. The slots are grouped here (rather than
+            // in SQL) so the page always paginates whole groups instead of splitting them.
+            var pendingBookings = await query.ToListAsync();
+            var items = pendingBookings
+                .GroupBy(x => x.BookingGroupId.HasValue ? $"group:{x.BookingGroupId}" : $"booking:{x.Id}")
+                .Select(group =>
+                {
+                    var slots = group.OrderBy(x => x.BookingDate).ThenBy(x => x.StartTime).ToList();
+                    var primary = slots[0];
+                    var bookingGroup = primary.BookingGroup;
+                    var isGrouped = bookingGroup != null && slots.Count > 1;
+                    var paymentTransaction = bookingGroup?.PaymentTransaction ?? primary.PaymentTransaction;
+                    return new BookingApprovalListItemViewModel
+                    {
+                        Id = primary.Id,
+                        BookingNumber = primary.BookingNumber,
+                        CustomerName = primary.Customer.FirstName + " " + primary.Customer.LastName,
+                        CustomerCode = primary.Customer.CustomerCode,
+                        CustomerPhone = primary.Customer.PrimaryPhone,
+                        CustomerEmail = primary.Customer.Email,
+                        SportName = primary.Sport.Name,
+                        FacilityName = primary.Court.Facility.Name,
+                        CourtName = primary.Court.Name,
+                        BookingDate = primary.BookingDate,
+                        StartTime = primary.StartTime,
+                        EndTime = primary.EndTime,
+                        DurationMinutes = isGrouped ? slots.Sum(x => x.DurationMinutes) : primary.DurationMinutes,
+                        PlayerCount = primary.PlayerCount,
+                        TotalAmount = isGrouped ? Math.Round(slots.Sum(x => x.TotalAmount), 2) : primary.TotalAmount,
+                        PaidAmount = isGrouped ? Math.Round(slots.Sum(x => x.PaidAmount), 2) : primary.PaidAmount,
+                        TaxAmount = isGrouped ? Math.Round(slots.Sum(x => x.TaxAmount), 2) : primary.TaxAmount,
+                        PaymentStatus = slots.All(x => x.PaymentStatus == PaymentStatus.Paid) ? PaymentStatus.Paid : primary.PaymentStatus,
+                        PaymentTransactionId = isGrouped ? bookingGroup!.PaymentTransactionId : primary.PaymentTransactionId,
+                        PaymentReference = primary.PaymentReference,
+                        GatewayReference = paymentTransaction?.GatewayReference,
+                        GatewayTransactionId = paymentTransaction?.GatewayTransactionId,
+                        CreatedAt = slots.Min(x => x.CreatedAt),
+                        BookingGroupId = isGrouped ? bookingGroup!.Id : null,
+                        GroupNumber = isGrouped ? bookingGroup!.GroupNumber : null,
+                        Slots = isGrouped
+                            ? slots.Select(s => new BookingGroupSlotViewModel
+                            {
+                                Id = s.Id,
+                                BookingNumber = s.BookingNumber,
+                                BookingDate = s.BookingDate,
+                                StartTime = s.StartTime,
+                                EndTime = s.EndTime,
+                                DurationMinutes = s.DurationMinutes,
+                                CourtName = s.Court.Name,
+                                FacilityName = s.Court.Facility.Name,
+                                SportName = s.Sport.Name,
+                                TotalAmount = s.TotalAmount,
+                                PaidAmount = s.PaidAmount,
+                                Status = s.Status,
+                                PaymentStatus = s.PaymentStatus
+                            }).ToList()
+                            : new List<BookingGroupSlotViewModel>()
+                    };
+                })
+                .ToList();
 
-            var total = await query.CountAsync();
+            IEnumerable<BookingApprovalListItemViewModel> orderedItems = sortBy switch
+            {
+                "date_desc" => items.OrderByDescending(x => x.BookingDate).ThenByDescending(x => x.StartTime),
+                "customer" => items.OrderBy(x => x.CustomerName, StringComparer.OrdinalIgnoreCase),
+                "court" => items.OrderBy(x => x.CourtName, StringComparer.OrdinalIgnoreCase),
+                "amount" => items.OrderByDescending(x => x.TotalAmount),
+                _ => items.OrderBy(x => x.BookingDate).ThenBy(x => x.StartTime)
+            };
+            items = orderedItems.ToList();
+
+            var total = items.Count;
             var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
             page = Math.Min(page, totalPages);
 
-            var items = await query.Skip((page - 1) * pageSize).Take(pageSize).Select(x => new BookingApprovalListItemViewModel
-            {
-                Id = x.Id,
-                BookingNumber = x.BookingNumber,
-                CustomerName = x.Customer.FirstName + " " + x.Customer.LastName,
-                CustomerCode = x.Customer.CustomerCode,
-                CustomerPhone = x.Customer.PrimaryPhone,
-                CustomerEmail = x.Customer.Email,
-                SportName = x.Sport.Name,
-                FacilityName = x.Court.Facility.Name,
-                CourtName = x.Court.Name,
-                BookingDate = x.BookingDate,
-                StartTime = x.StartTime,
-                EndTime = x.EndTime,
-                DurationMinutes = x.DurationMinutes,
-                PlayerCount = x.PlayerCount,
-                TotalAmount = x.TotalAmount,
-                PaidAmount = x.PaidAmount,
-                PaymentStatus = x.PaymentStatus,
-                PaymentTransactionId = x.PaymentTransactionId,
-                PaymentReference = x.PaymentReference,
-                GatewayReference = x.PaymentTransaction != null ? x.PaymentTransaction.GatewayReference : null,
-                GatewayTransactionId = x.PaymentTransaction != null ? x.PaymentTransaction.GatewayTransactionId : null,
-                CreatedAt = x.CreatedAt
-            }).ToListAsync();
+            items = items.Skip((page - 1) * pageSize).Take(pageSize).ToList();
 
             // Pre-compute values for simplified view
             var activeFilterKeys = new[] { "status", "method", "reason", "sportId", "facilityId", "courtId", "customerId", "dateFrom", "dateTo" };
@@ -1059,6 +1104,13 @@ namespace GameHub.Controllers
                 return RedirectToAction(nameof(Approvals));
             }
 
+            // A multi-slot checkout is approved as one group so it yields a single consolidated
+            // Sales Order, Invoice and Payment instead of per-slot financial records.
+            if (booking.BookingGroupId.HasValue)
+            {
+                return await ApproveBookingGroupAsync(booking.BookingGroupId.Value, comments);
+            }
+
             if (booking.Status != BookingStatus.PendingApproval)
             {
                 TempData.SetToast("warning", "Invalid State", "Only bookings pending approval can be approved.");
@@ -1316,6 +1368,421 @@ namespace GameHub.Controllers
             return RedirectToAction(nameof(Approvals));
         }
 
+        /// <summary>
+        /// Approves every slot of a multi-slot checkout in one action and produces one consolidated
+        /// Sales Order, Sales Invoice and Payment. Safe to retry: a group that is already confirmed
+        /// submits no new financial documents.
+        /// </summary>
+        private async Task<IActionResult> ApproveBookingGroupAsync(int bookingGroupId, string? comments)
+        {
+            _dbContext.ChangeTracker.Clear();
+
+            const int maxRetries = 2;
+            for (int attempt = 0; attempt <= maxRetries; attempt++)
+            {
+                if (attempt > 0) _dbContext.ChangeTracker.Clear();
+
+                var group = await _dbContext.BookingGroups
+                    .Include(g => g.Customer)
+                    .Include(g => g.PaymentTransaction)
+                    .Include(g => g.Bookings).ThenInclude(b => b.Customer)
+                    .Include(g => g.Bookings).ThenInclude(b => b.Court).ThenInclude(c => c.Facility)
+                    .Include(g => g.Bookings).ThenInclude(b => b.Court).ThenInclude(c => c.Sport)
+                    .Include(g => g.Bookings).ThenInclude(b => b.Sport)
+                    .Include(g => g.Bookings).ThenInclude(b => b.CustomerMembership)
+                    .FirstOrDefaultAsync(g => g.Id == bookingGroupId);
+
+                if (group == null)
+                {
+                    TempData.SetToast("error", "Not Found", "Booking group not found.");
+                    return RedirectToAction(nameof(Approvals));
+                }
+
+                var bookings = group.Bookings
+                    .Where(b => b.IsActive)
+                    .OrderBy(b => b.BookingDate).ThenBy(b => b.StartTime)
+                    .ToList();
+
+                if (bookings.Count == 0)
+                {
+                    TempData.SetToast("error", "Not Found", "Booking group has no active slots.");
+                    return RedirectToAction(nameof(Approvals));
+                }
+
+                // Repeated submissions are treated as success, not as a new approval.
+                if (group.Status == BookingStatus.Confirmed)
+                {
+                    TempData.SetToast("info", "Already Approved", $"Booking group {group.GroupNumber} has already been approved.");
+                    return RedirectToAction(nameof(Approvals));
+                }
+
+                if (group.Status != BookingStatus.PendingApproval || bookings.Any(b => b.Status != BookingStatus.PendingApproval))
+                {
+                    TempData.SetToast("warning", "Invalid State", "Every slot in this booking group must be pending approval.");
+                    return RedirectToAction(nameof(Approvals));
+                }
+
+                var paymentTransaction = group.PaymentTransaction
+                    ?? await _dbContext.PaymentReceipts.AsNoTracking()
+                        .Where(x => bookings.Select(b => b.Id).Contains(x.BookingId))
+                        .Select(x => x.PaymentTransaction)
+                        .FirstOrDefaultAsync();
+
+                if (paymentTransaction == null || paymentTransaction.Status != PaymentTransactionStatus.Succeeded)
+                {
+                    _logger.LogWarning("ApproveBookingGroup: Group {GroupId} has no succeeded payment transaction", bookingGroupId);
+                    TempData.SetToast("error", "Payment Incomplete", "The group payment transaction is missing or not successful.");
+                    return RedirectToAction(nameof(Approvals));
+                }
+
+                var unpaid = bookings.FirstOrDefault(b => b.PaymentStatus != PaymentStatus.Paid
+                    || b.PaidAmount + 0.005m < b.TotalAmount);
+                if (unpaid != null)
+                {
+                    var currencySymbol = paymentTransaction.CurrencySymbol ?? (await GetSettingsAsync()).CurrencySymbol ?? "Rs";
+                    TempData.SetToast("error", "Payment Incomplete",
+                        $"Slot {unpaid.BookingNumber} is not fully paid ({currencySymbol} {unpaid.PaidAmount:N2} of {currencySymbol} {unpaid.TotalAmount:N2}).");
+                    return RedirectToAction(nameof(Approvals));
+                }
+
+                await using var dbTransaction = await _dbContext.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+                try
+                {
+                    foreach (var b in bookings)
+                    {
+                        var availability = await _validationService.CheckAvailabilityAsync(b.CourtId, b.BookingDate, b.StartTime, b.EndTime, b.Id);
+                        if (!availability.IsAvailable)
+                        {
+                            await dbTransaction.RollbackAsync();
+                            TempData.SetToast("error", "Slot Unavailable",
+                                $"Slot {b.BookingNumber} is no longer available: {availability.Message}");
+                            return RedirectToAction(nameof(Approvals));
+                        }
+                    }
+
+                    var now = DateTime.UtcNow;
+                    var settings = await GetSettingsAsync();
+                    var currency = settings.Currency;
+                    var previousStatus = BookingStatus.PendingApproval.ToString();
+
+                    foreach (var b in bookings)
+                    {
+                        b.Status = BookingStatus.Confirmed;
+                        b.ConfirmedAt = now;
+                        b.UpdatedAt = now;
+                        b.UpdatedByUserId = CurrentUserId();
+
+                        if (b.CustomerMembershipId.HasValue && !b.MembershipHoursApplied)
+                        {
+                            var membership = await _dbContext.CustomerMemberships.FirstOrDefaultAsync(x => x.Id == b.CustomerMembershipId.Value);
+                            if (membership != null)
+                            {
+                                membership.UsedBookingHours += Math.Max(1, (int)Math.Ceiling(b.DurationMinutes / 60m));
+                                membership.UpdatedAt = now;
+                                b.MembershipHoursApplied = true;
+                            }
+                        }
+                    }
+
+                    group.Status = BookingStatus.Confirmed;
+                    group.ConfirmedAt = now;
+                    group.ApprovedByUserId = CurrentUserId();
+
+                    var salesRecords = await _invoiceService.CreateSalesRecordsForApprovedBookingGroupAsync(
+                        group.Id,
+                        CurrentUserId(),
+                        comments);
+
+                    foreach (var b in bookings)
+                    {
+                        _dbContext.DocumentApprovals.Add(new DocumentApproval
+                        {
+                            DocumentType = DocumentType.Booking,
+                            DocumentId = b.Id,
+                            DocumentNumber = b.BookingNumber,
+                            RevisionNumber = 1,
+                            Action = ApprovalAction.BookingApproved,
+                            PreviousStatus = previousStatus,
+                            NewStatus = BookingStatus.Confirmed.ToString(),
+                            SubmittedByUserId = CurrentUserId(),
+                            ActionByUserId = CurrentUserId(),
+                            ActionAt = now,
+                            Comments = Clean($"Approved as part of booking group {group.GroupNumber}. {comments}".Trim()),
+                            FinancialTotal = b.TotalAmount,
+                            Currency = currency,
+                            IsFinal = true,
+                            IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
+                            CreatedAt = now
+                        });
+
+                        _dbContext.DocumentActivities.Add(new DocumentActivity
+                        {
+                            DocumentType = DocumentType.Booking,
+                            DocumentId = b.Id,
+                            ActivityType = ApprovalAction.BookingApproved,
+                            Description = $"Booking {b.BookingNumber} approved with booking group {group.GroupNumber}.",
+                            PerformedByUserId = CurrentUserId(),
+                            PerformedAt = now
+                        });
+
+                        _dbContext.CustomerNotifications.Add(new CustomerNotification
+                        {
+                            CustomerId = b.CustomerId,
+                            BookingId = b.Id,
+                            Type = CustomerNotificationType.BookingConfirmed,
+                            Title = "Booking Confirmed",
+                            Message = $"Your booking {b.BookingNumber} (group {group.GroupNumber}) has been approved and confirmed.",
+                            ActionUrl = $"/MyBookings/Details/{b.Id}",
+                            CreatedAt = now
+                        });
+                    }
+
+                    await _dbContext.SaveChangesAsync();
+                    await dbTransaction.CommitAsync();
+
+                    await _bookingApprovalNotifier.BroadcastCountAsync();
+
+                    if (salesRecords.HasValue)
+                    {
+                        TempData.SetToast("success", "Booking Group Approved & Sales Records Created",
+                            $"{bookings.Count} slots in group {group.GroupNumber} confirmed. Sales Order {salesRecords.Value.SalesOrder.SalesOrderNumber}, Invoice {salesRecords.Value.Invoice.InvoiceNumber}, Payment {salesRecords.Value.Payment.PaymentNumber} created.");
+                    }
+                    else
+                    {
+                        TempData.SetToast("success", "Booking Group Approved",
+                            $"{bookings.Count} slots in group {group.GroupNumber} have been confirmed.");
+                    }
+
+                    return RedirectToAction(nameof(Approvals));
+                }
+                catch (Microsoft.EntityFrameworkCore.DbUpdateException dbEx)
+                {
+                    await dbTransaction.RollbackAsync();
+                    var innerMessage = dbEx.InnerException?.Message ?? dbEx.Message;
+                    _logger.LogError(dbEx, "ApproveBookingGroup: DbUpdateException for group {GroupId} (attempt {Attempt}/{MaxRetries}): {Message}",
+                        bookingGroupId, attempt + 1, maxRetries + 1, innerMessage);
+
+                    var isDocumentNumberConflict = innerMessage.Contains("duplicate key", StringComparison.OrdinalIgnoreCase)
+                        || innerMessage.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase);
+
+                    if (isDocumentNumberConflict && attempt < maxRetries)
+                    {
+                        _dbContext.ChangeTracker.Clear();
+                        await Task.Delay(50);
+                        continue;
+                    }
+
+                    var firstSlot = bookings[0];
+                    var availability = await _validationService.CheckAvailabilityAsync(
+                        firstSlot.CourtId, firstSlot.BookingDate, firstSlot.StartTime, firstSlot.EndTime, firstSlot.Id);
+                    if (!availability.IsAvailable)
+                    {
+                        TempData.SetToast("error", "Slot Conflict", availability.Message);
+                    }
+                    else
+                    {
+                        TempData.SetToast("error", "Approval Failed", "A database error occurred while saving the group. Please try again or contact support.");
+                    }
+                    return RedirectToAction(nameof(Approvals));
+                }
+                catch (InvalidOperationException invEx) when (invEx.Message.Contains("Payment transaction not found or not succeeded", StringComparison.OrdinalIgnoreCase)
+                    || invEx.Message.Contains("Confirmed status", StringComparison.OrdinalIgnoreCase)
+                    || invEx.Message.Contains("financial records", StringComparison.OrdinalIgnoreCase))
+                {
+                    await dbTransaction.RollbackAsync();
+                    _logger.LogWarning(invEx, "ApproveBookingGroup: InvalidOperationException for group {GroupId}: {Message}", bookingGroupId, invEx.Message);
+                    TempData.SetToast("error", "Payment Incomplete", invEx.Message);
+                    return RedirectToAction(nameof(Approvals));
+                }
+                catch (Exception ex)
+                {
+                    await dbTransaction.RollbackAsync();
+                    _logger.LogError(ex, "ApproveBookingGroup: Unexpected error for group {GroupId} (attempt {Attempt}/{MaxRetries})",
+                        bookingGroupId, attempt + 1, maxRetries + 1);
+
+                    if (attempt < maxRetries)
+                    {
+                        _dbContext.ChangeTracker.Clear();
+                        await Task.Delay(50);
+                        continue;
+                    }
+
+                    TempData.SetToast("error", "Approval Failed", "An unexpected error occurred. Please try again or contact support.");
+                    return RedirectToAction(nameof(Approvals));
+                }
+            }
+
+            TempData.SetToast("error", "Approval Failed", "Unable to complete the group approval after multiple attempts. Please try again.");
+            return RedirectToAction(nameof(Approvals));
+        }
+
+        /// <summary>
+        /// Rejects every slot of a pending multi-slot checkout. Each slot gets its own refund record
+        /// against the shared payment, so the transaction is marked Refunded only once the whole
+        /// group refundable amount has been returned.
+        /// </summary>
+        private async Task<IActionResult> RejectBookingGroupAsync(int bookingGroupId, string rejectionReason)
+        {
+            _dbContext.ChangeTracker.Clear();
+
+            var group = await _dbContext.BookingGroups
+                .Include(g => g.Customer)
+                .Include(g => g.PaymentTransaction)
+                .Include(g => g.Bookings).ThenInclude(b => b.Customer)
+                .Include(g => g.Bookings).ThenInclude(b => b.Court).ThenInclude(c => c.Facility)
+                .Include(g => g.Bookings).ThenInclude(b => b.Sport)
+                .FirstOrDefaultAsync(g => g.Id == bookingGroupId);
+
+            if (group == null)
+            {
+                TempData.SetToast("error", "Not Found", "Booking group not found.");
+                return RedirectToAction(nameof(Approvals));
+            }
+
+            var bookings = group.Bookings
+                .Where(b => b.IsActive)
+                .OrderBy(b => b.BookingDate).ThenBy(b => b.StartTime)
+                .ToList();
+
+            if (group.Status == BookingStatus.Cancelled)
+            {
+                TempData.SetToast("info", "Already Rejected", $"Booking group {group.GroupNumber} has already been rejected.");
+                return RedirectToAction(nameof(Approvals));
+            }
+
+            if (bookings.Count == 0 || group.Status != BookingStatus.PendingApproval
+                || bookings.Any(b => b.Status != BookingStatus.PendingApproval))
+            {
+                TempData.SetToast("warning", "Invalid State", "Only a pending booking group can be rejected.");
+                return RedirectToAction(nameof(Approvals));
+            }
+
+            var now = DateTime.UtcNow;
+            var settings = await GetSettingsAsync();
+            var currency = settings.Currency;
+            var currencySymbol = settings.CurrencySymbol ?? "Rs";
+            var paymentTransactionId = group.PaymentTransactionId;
+
+            var refundTotal = 0m;
+            var refundedSlots = 0;
+            var refundFailures = 0;
+
+            foreach (var b in bookings)
+            {
+                var previousStatus = b.Status.ToString();
+
+                b.Status = BookingStatus.Cancelled;
+                b.IsActive = false;
+                b.CancelledAt = now;
+                b.CancellationReason = $"Admin rejection: {rejectionReason.Trim()}";
+                b.UpdatedAt = now;
+                b.UpdatedByUserId = CurrentUserId();
+
+                _dbContext.DocumentApprovals.Add(new DocumentApproval
+                {
+                    DocumentType = DocumentType.Booking,
+                    DocumentId = b.Id,
+                    DocumentNumber = b.BookingNumber,
+                    RevisionNumber = 1,
+                    Action = ApprovalAction.BookingRejected,
+                    PreviousStatus = previousStatus,
+                    NewStatus = BookingStatus.Cancelled.ToString(),
+                    SubmittedByUserId = CurrentUserId(),
+                    ActionByUserId = CurrentUserId(),
+                    ActionAt = now,
+                    Comments = Clean($"Rejected with booking group {group.GroupNumber}."),
+                    RejectionReason = rejectionReason.Trim(),
+                    FinancialTotal = b.TotalAmount,
+                    Currency = currency,
+                    IsFinal = true,
+                    IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
+                    CreatedAt = now
+                });
+
+                _dbContext.DocumentActivities.Add(new DocumentActivity
+                {
+                    DocumentType = DocumentType.Booking,
+                    DocumentId = b.Id,
+                    ActivityType = ApprovalAction.BookingRejected,
+                    Description = $"Booking {b.BookingNumber} rejected with group {group.GroupNumber}. Reason: {rejectionReason.Trim()}",
+                    PerformedByUserId = CurrentUserId(),
+                    PerformedAt = now
+                });
+
+                _dbContext.CustomerNotifications.Add(new CustomerNotification
+                {
+                    CustomerId = b.CustomerId,
+                    BookingId = b.Id,
+                    Type = CustomerNotificationType.BookingCancelled,
+                    Title = "Booking Rejected",
+                    Message = $"Your booking {b.BookingNumber} (group {group.GroupNumber}) was not approved. Reason: {rejectionReason.Trim()}.",
+                    ActionUrl = $"/MyBookings/Details/{b.Id}",
+                    CreatedAt = now
+                });
+
+                var reminders = await _dbContext.BookingReminders.Where(x => x.BookingId == b.Id && x.IsActive).ToListAsync();
+                foreach (var reminder in reminders)
+                {
+                    reminder.IsActive = false;
+                    reminder.UpdatedAt = now;
+                }
+
+                if (b.PaymentStatus == PaymentStatus.Paid && b.PaidAmount > 0)
+                {
+                    var refundable = await _refundService.GetRefundableAmountAsync(b.Id);
+                    if (refundable > 0)
+                    {
+                        try
+                        {
+                            await _refundService.InitiateRefundAsync(
+                                b.Id,
+                                paymentTransactionId,
+                                null,
+                                CurrentUserId(),
+                                RefundReason.BookingRejected,
+                                $"Group rejection: {rejectionReason.Trim()}",
+                                refundable,
+                                RefundMethod.GatewayRefund);
+                            refundTotal += refundable;
+                            refundedSlots++;
+                        }
+                        catch (Exception ex)
+                        {
+                            refundFailures++;
+                            _dbContext.DocumentActivities.Add(new DocumentActivity
+                            {
+                                DocumentType = DocumentType.Booking,
+                                DocumentId = b.Id,
+                                ActivityType = ApprovalAction.RefundFailed,
+                                Description = $"Failed to initiate refund for booking {b.BookingNumber}: {ex.Message}",
+                                PerformedByUserId = CurrentUserId(),
+                                PerformedAt = DateTime.UtcNow
+                            });
+                        }
+                    }
+                }
+            }
+
+            group.Status = BookingStatus.Cancelled;
+            group.CancelledAt = now;
+
+            await _dbContext.SaveChangesAsync();
+            await _bookingApprovalNotifier.BroadcastCountAsync();
+
+            var message = $"Booking group {group.GroupNumber} rejected and cancelled ({bookings.Count} slots).";
+            if (refundedSlots > 0)
+            {
+                message += $" {refundedSlots} refund(s) totalling {currencySymbol} {refundTotal:N2} initiated.";
+            }
+            if (refundFailures > 0)
+            {
+                message += $" {refundFailures} refund(s) could not be initiated automatically.";
+            }
+
+            TempData.SetToast("warning", "Booking Group Rejected", message);
+            return RedirectToAction(nameof(Approvals));
+        }
+
         [HttpPost, ValidateAntiForgeryToken]
         [ModuleAuthorize(RolePermissions.Modules.Approvals)]
         public async Task<IActionResult> RejectBooking(int id, string rejectionReason)
@@ -1339,6 +1806,12 @@ namespace GameHub.Controllers
             {
                 TempData.SetToast("error", "Not Found", "Booking not found.");
                 return RedirectToAction(nameof(Approvals));
+            }
+
+            // Rejecting one slot of a multi-slot checkout rejects the whole commercial unit.
+            if (booking.BookingGroupId.HasValue)
+            {
+                return await RejectBookingGroupAsync(booking.BookingGroupId.Value, rejectionReason);
             }
 
             if (booking.Status != BookingStatus.PendingApproval)
@@ -1566,8 +2039,72 @@ namespace GameHub.Controllers
             if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 10) return JsonFail("Cancellation reason must be at least 10 characters.");
             if (booking.MembershipHoursApplied && booking.BookingDate.ToDateTime(booking.StartTime) > DateTime.Now) await RestoreMembershipHoursAsync(booking);
             booking.Status = BookingStatus.Cancelled; booking.IsActive = false; booking.CancelledAt = DateTime.UtcNow; booking.CancellationReason = reason.Trim(); booking.UpdatedAt = DateTime.UtcNow; booking.UpdatedByUserId = CurrentUserId();
+
+            // A slot inside a paid group can be cancelled and refunded on its own. The refund is
+            // allocated against the group's shared payment; the payment transaction only flips to
+            // Refunded once every slot's refundable amount has been returned.
+            var refundNote = string.Empty;
+            if (booking.BookingGroupId.HasValue && booking.PaymentStatus == PaymentStatus.Paid && booking.PaidAmount > 0)
+            {
+                var group = await _dbContext.BookingGroups.AsNoTracking()
+                    .Where(g => g.Id == booking.BookingGroupId.Value)
+                    .Select(g => new { g.PaymentTransactionId, g.SalesOrderId })
+                    .FirstOrDefaultAsync();
+                var transactionId = group?.PaymentTransactionId
+                    ?? await _dbContext.PaymentReceipts.AsNoTracking()
+                        .Where(x => x.BookingId == booking.Id)
+                        .Select(x => (int?)x.PaymentTransactionId)
+                        .FirstOrDefaultAsync();
+
+                if (transactionId.HasValue)
+                {
+                    int? paymentId = null;
+                    if (group?.SalesOrderId.HasValue == true)
+                    {
+                        paymentId = await _dbContext.SalesOrders.AsNoTracking()
+                            .Where(o => o.Id == group.SalesOrderId.Value && o.InvoiceId != null)
+                            .SelectMany(o => _dbContext.Payments.Where(p => p.InvoiceId == o.InvoiceId))
+                            .Select(p => (int?)p.Id)
+                            .FirstOrDefaultAsync();
+                    }
+
+                    var refundable = await _refundService.GetRefundableAmountAsync(booking.Id);
+                    if (refundable > 0)
+                    {
+                        try
+                        {
+                            var refund = await _refundService.InitiateRefundAsync(
+                                booking.Id,
+                                transactionId.Value,
+                                paymentId,
+                                CurrentUserId(),
+                                RefundReason.CustomerCancellation,
+                                $"Slot cancellation: {reason.Trim()}",
+                                refundable,
+                                RefundMethod.GatewayRefund);
+
+                            refundNote = $" Refund {refund.RefundNumber} for {refund.Amount:N2} initiated.";
+                            if (refund.Status == RefundStatus.Completed)
+                            {
+                                booking.PaymentStatus = PaymentStatus.Refunded;
+                                booking.BalanceAmount = booking.TotalAmount;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Cancel: refund could not be initiated for booking {BookingId}", booking.Id);
+                            refundNote = " Refund could not be initiated automatically.";
+                        }
+                    }
+                    else
+                    {
+                        refundNote = " No refundable amount remaining.";
+                    }
+                }
+            }
+
             await _dbContext.SaveChangesAsync();
-            return JsonOk("Booking cancelled successfully.");
+            return JsonOk("Booking cancelled successfully." + refundNote);
         }
 
         [HttpPost, ValidateAntiForgeryToken]
@@ -1683,7 +2220,7 @@ namespace GameHub.Controllers
 
         private IQueryable<Booking> BuildBookingQuery(BookingIndexViewModel model)
         {
-            var query = _dbContext.Bookings.AsNoTracking().Include(x => x.Customer).Include(x => x.Court).ThenInclude(x => x.Facility).Include(x => x.Sport).AsQueryable();
+            var query = _dbContext.Bookings.AsNoTracking().Include(x => x.Customer).Include(x => x.Court).ThenInclude(x => x.Facility).Include(x => x.Sport).Include(x => x.BookingGroup).AsQueryable();
             if (!string.IsNullOrWhiteSpace(model.Search))
             {
                 var search = model.Search.ToLower();
@@ -1716,13 +2253,47 @@ namespace GameHub.Controllers
             Id = x.Id, BookingNumber = x.BookingNumber, CustomerName = x.Customer?.FullName ?? "Unknown Customer", CustomerInitials = x.Customer?.Initials ?? "GH", CustomerPhone = x.Customer?.PrimaryPhone ?? string.Empty,
             IsMemberBooking = x.IsMemberBooking, BookingDate = x.BookingDate, StartTime = x.StartTime, EndTime = x.EndTime, DurationMinutes = x.DurationMinutes,
             CourtName = x.Court?.Name ?? "Unknown Court", FacilityName = x.Facility?.Name ?? x.Court?.Facility?.Name ?? "Unknown Facility", SportName = x.Sport?.Name ?? "Unknown Sport", TotalAmount = x.TotalAmount, BalanceAmount = x.BalanceAmount,
-            Status = x.Status, PaymentStatus = x.PaymentStatus, Source = x.Source, IsWalkIn = x.IsWalkIn, CreatedAt = x.CreatedAt
+            Status = x.Status, PaymentStatus = x.PaymentStatus, Source = x.Source, IsWalkIn = x.IsWalkIn, CreatedAt = x.CreatedAt,
+            BookingGroupId = x.BookingGroupId, GroupNumber = x.BookingGroup?.GroupNumber
         };
 
         private async Task<BookingDetailsViewModel> MapDetailsAsync(Booking x)
         {
             var createdBy = await _dbContext.Users.AsNoTracking().Where(u => u.Id == x.CreatedByUserId).Select(u => u.FirstName + " " + u.LastName).FirstOrDefaultAsync() ?? "System";
             var item = MapListItem(x);
+
+            BookingGroup? group = null;
+            var groupSlots = new List<BookingGroupSlotViewModel>();
+            if (x.BookingGroupId.HasValue)
+            {
+                group = await _dbContext.BookingGroups.AsNoTracking()
+                    .FirstOrDefaultAsync(g => g.Id == x.BookingGroupId.Value);
+
+                var slots = await _dbContext.Bookings.AsNoTracking()
+                    .Include(b => b.Court).ThenInclude(c => c.Facility)
+                    .Include(b => b.Sport)
+                    .Where(b => b.BookingGroupId == x.BookingGroupId.Value)
+                    .OrderBy(b => b.BookingDate).ThenBy(b => b.StartTime)
+                    .ToListAsync();
+
+                groupSlots = slots.Select(b => new BookingGroupSlotViewModel
+                {
+                    Id = b.Id,
+                    BookingNumber = b.BookingNumber,
+                    BookingDate = b.BookingDate,
+                    StartTime = b.StartTime,
+                    EndTime = b.EndTime,
+                    DurationMinutes = b.DurationMinutes,
+                    CourtName = b.Court?.Name ?? string.Empty,
+                    FacilityName = b.Court?.Facility?.Name ?? string.Empty,
+                    SportName = b.Sport?.Name ?? string.Empty,
+                    TotalAmount = b.TotalAmount,
+                    PaidAmount = b.PaidAmount,
+                    Status = b.Status,
+                    PaymentStatus = b.PaymentStatus
+                }).ToList();
+            }
+
             return new BookingDetailsViewModel
             {
                 Id = item.Id, BookingNumber = item.BookingNumber, CustomerName = item.CustomerName, CustomerInitials = item.CustomerInitials, CustomerPhone = item.CustomerPhone,
@@ -1735,7 +2306,13 @@ namespace GameHub.Controllers
                 ReferenceNumber = x.ReferenceNumber, MembershipNumber = x.CustomerMembership?.MembershipNumber, MembershipPlanName = x.CustomerMembership?.MembershipPlan.Name,
                 MembershipHoursApplied = x.MembershipHoursApplied, CreatedAt = x.CreatedAt, CreatedByName = createdBy, UpdatedAt = x.UpdatedAt, ConfirmedAt = x.ConfirmedAt,
                 CancelledAt = x.CancelledAt, CompletedAt = x.CompletedAt, CheckedInAt = x.CheckedInAt, CheckedOutAt = x.CheckedOutAt, CanManage = CanManage(), CanOperate = CanOperate(),
-                CurrencySymbol = (await GetSettingsAsync()).CurrencySymbol ?? "Rs"
+                CurrencySymbol = (await GetSettingsAsync()).CurrencySymbol ?? "Rs",
+                BookingGroupId = x.BookingGroupId,
+                GroupNumber = group?.GroupNumber,
+                GroupTotalAmount = group?.TotalAmount ?? 0,
+                GroupPaidAmount = group?.PaidAmount ?? 0,
+                GroupTaxAmount = group?.TaxTotal ?? 0,
+                GroupSlots = groupSlots
             };
         }
 

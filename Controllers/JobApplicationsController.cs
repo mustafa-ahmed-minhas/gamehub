@@ -44,6 +44,7 @@ namespace GameHub.Controllers
         {
             var applications = await _dbContext.JobApplications
                 .AsNoTracking()
+                .Where(application => application.IsActive)
                 .Include(application => application.JobPosting)
                 .Include(application => application.Documents)
                 .OrderByDescending(application => application.CreatedAt)
@@ -52,6 +53,7 @@ namespace GameHub.Controllers
             var newApplications = applications.Count(application => application.Status == JobApplicationStatus.Submitted);
             var inProcess = applications.Count(application =>
                 application.Status is JobApplicationStatus.Screening
+                    or JobApplicationStatus.Shortlisted
                     or JobApplicationStatus.Interview
                     or JobApplicationStatus.Offer);
             var hired = applications.Count(application => application.Status == JobApplicationStatus.Hired);
@@ -170,7 +172,7 @@ namespace GameHub.Controllers
         {
             var application = await _dbContext.JobApplications
                 .AsNoTracking()
-                .Include(entity => entity.JobPosting)
+                .Include(entity => entity.JobPosting).ThenInclude(posting => posting!.ScreeningQuestions)
                 .Include(entity => entity.Documents)
                 .Include(entity => entity.Interviews)
                 .Include(entity => entity.CreatedByUser)

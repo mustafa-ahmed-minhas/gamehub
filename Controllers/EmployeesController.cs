@@ -44,7 +44,7 @@ namespace GameHub.Controllers
             designation = NormalizeOption(designation);
             sortBy = NormalizeSort(sortBy);
 
-            var allEmployees = _dbContext.Employees.AsNoTracking();
+            var allEmployees = _dbContext.Employees.AsNoTracking().Where(employee => employee.IsActive);
 
             var summary = new
             {

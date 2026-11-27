@@ -656,6 +656,7 @@ namespace GameHub.Controllers
                 if (Math.Round(transaction.Amount, 2) != Math.Round(checkout.TotalAmount, 2) || Math.Round(transaction.Amount, 2) != slotTotal) return (false, "Payment amount mismatch. Please contact support.");
 
                 Booking? firstBooking = null;
+                var createdBookings = new List<Booking>();
                 foreach (var slot in slots)
                 {
                     var booking = new Booking
@@ -700,8 +701,7 @@ namespace GameHub.Controllers
                     _dbContext.Bookings.Add(booking);
                     await _dbContext.SaveChangesAsync();
                     firstBooking ??= booking;
-
-                    await _bookingApprovalNotifier.BroadcastNewPendingAsync(booking);
+                    createdBookings.Add(booking);
 
                     if (booking.CustomerMembershipId.HasValue)
                     {
@@ -779,8 +779,39 @@ namespace GameHub.Controllers
                 transaction.BookingId = firstBooking!.Id;
                 transaction.UpdatedAt = DateTime.UtcNow;
 
+                // A multi-slot checkout is approved, rejected and invoiced as one commercial unit,
+                // while every slot keeps its own schedulable booking record.
+                if (createdBookings.Count > 1)
+                {
+                    var bookingGroup = new BookingGroup
+                    {
+                        GroupNumber = await GenerateGroupNumberAsync(),
+                        CustomerId = checkout.CustomerId,
+                        PaymentTransactionId = transaction.Id,
+                        Status = BookingStatus.PendingApproval,
+                        Subtotal = Math.Round(createdBookings.Sum(x => x.BaseAmount), 2),
+                        DiscountTotal = Math.Round(createdBookings.Sum(x => x.MembershipDiscountAmount + x.ManualDiscountAmount), 2),
+                        TaxTotal = Math.Round(createdBookings.Sum(x => x.TaxAmount), 2),
+                        TotalAmount = Math.Round(createdBookings.Sum(x => x.TotalAmount), 2),
+                        PaidAmount = Math.Round(createdBookings.Sum(x => x.PaidAmount), 2),
+                        CheckoutToken = checkout.CheckoutToken,
+                        Notes = $"Created from website checkout with {createdBookings.Count} slots.",
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _dbContext.BookingGroups.Add(bookingGroup);
+                    await _dbContext.SaveChangesAsync();
+
+                    foreach (var booking in createdBookings)
+                    {
+                        booking.BookingGroupId = bookingGroup.Id;
+                        booking.UpdatedAt = DateTime.UtcNow;
+                    }
+                    await _dbContext.SaveChangesAsync();
+                }
+
                 await _dbContext.SaveChangesAsync();
                 await dbTransaction.CommitAsync();
+                await _bookingApprovalNotifier.BroadcastNewPendingAsync(firstBooking);
                 ClearCheckoutSession();
                 return (true, slots.Count > 1 ? $"{slots.Count} bookings confirmed." : "Booking confirmed.");
             }
@@ -865,6 +896,7 @@ namespace GameHub.Controllers
         private async Task<SystemSettings> GetSettingsAsync() => await _dbContext.SystemSettings.AsNoTracking().FirstOrDefaultAsync() ?? new SystemSettings { ArenaName = "GameHub Arena", Currency = "PKR", CurrencySymbol = "Rs", TaxPercentage = 0, BookingPrefix = "BKG", InvoicePrefix = "INV", ReceiptPrefix = "RCP", Phone = "", Email = "" };
         private async Task<string> GenerateTransactionNumberAsync() => await GenerateNumberAsync("PAY", _dbContext.PaymentTransactions.Select(x => x.TransactionNumber));
         private async Task<string> GenerateBookingNumberAsync(SystemSettings s) => await GenerateNumberAsync(string.IsNullOrWhiteSpace(s.BookingPrefix) ? "BKG" : s.BookingPrefix, _dbContext.Bookings.Select(x => x.BookingNumber));
+        private async Task<string> GenerateGroupNumberAsync() => await GenerateNumberAsync("GRP", _dbContext.BookingGroups.Select(x => x.GroupNumber));
         private async Task<string> GenerateInvoiceNumberAsync(SystemSettings s) => await GenerateNumberAsync(string.IsNullOrWhiteSpace(s.InvoicePrefix) ? "INV" : s.InvoicePrefix, _dbContext.BookingInvoices.Select(x => x.InvoiceNumber));
         private async Task<string> GenerateReceiptNumberAsync(SystemSettings s) => await GenerateNumberAsync(string.IsNullOrWhiteSpace(s.ReceiptPrefix) ? "RCP" : s.ReceiptPrefix, _dbContext.PaymentReceipts.Select(x => x.ReceiptNumber));
         private async Task<string> GenerateNumberAsync(string prefix, IQueryable<string> source)

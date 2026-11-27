@@ -24,5 +24,7 @@ namespace GameHub.Models.ViewModels
         public BookingSource Source { get; set; }
         public bool IsWalkIn { get; set; }
         public DateTime CreatedAt { get; set; }
+        public int? BookingGroupId { get; set; }
+        public string? GroupNumber { get; set; }
     }
 }

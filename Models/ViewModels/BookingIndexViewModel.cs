@@ -30,6 +30,8 @@ namespace GameHub.Models.ViewModels
         public int Cancelled { get; set; }
         public decimal TodaysRevenue { get; set; }
         public decimal CourtOccupancy { get; set; }
+        public int PendingApprovals { get; set; }
+        public int PendingRefunds { get; set; }
         public bool CanManage { get; set; }
         public bool CanOperate { get; set; }
         public string CurrencySymbol { get; set; } = "Rs";

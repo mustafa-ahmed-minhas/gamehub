@@ -35,5 +35,12 @@ namespace GameHub.Models.ViewModels
         public bool CanManage { get; set; }
         public bool CanOperate { get; set; }
         public string CurrencySymbol { get; set; } = "Rs";
+        public int? BookingGroupId { get; set; }
+        public string? GroupNumber { get; set; }
+        public decimal GroupTotalAmount { get; set; }
+        public decimal GroupPaidAmount { get; set; }
+        public decimal GroupTaxAmount { get; set; }
+        public List<BookingGroupSlotViewModel> GroupSlots { get; set; } = new();
+        public bool IsGrouped => BookingGroupId.HasValue && GroupSlots.Count > 1;
     }
 }

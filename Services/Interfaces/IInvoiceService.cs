@@ -35,6 +35,16 @@ namespace GameHub.Services.Interfaces
             string? approvalComments = null);
 
         /// <summary>
+        /// Creates one consolidated Sales Order, Sales Invoice, and Payment for an approved booking
+        /// group. Every slot booking contributes a single line item so the group is invoiced once
+        /// while the individual bookings remain separately schedulable.
+        /// </summary>
+        Task<(SalesOrder SalesOrder, SalesInvoice Invoice, Payment Payment)?> CreateSalesRecordsForApprovedBookingGroupAsync(
+            int bookingGroupId,
+            int approvedByUserId,
+            string? approvalComments = null);
+
+        /// <summary>
         /// Manual booking integration. Creates exactly one Sales Order, Sales Invoice, Payment and
         /// Payment Allocation once a manual booking is fully paid, and refreshes the linked
         /// documents when a permitted edit is saved. Unpaid bookings return <c>(null, null, null)</c>.

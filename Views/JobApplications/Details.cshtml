@@ -253,6 +253,23 @@
             </article>
 
             <article class="customer-side-card admin-reveal">
+                <header><i class="bi bi-patch-question"></i><h2>Screening Questions</h2></header>
+                @if (posting == null || posting.ScreeningQuestions.Count == 0)
+                {
+                    <p class="customer-empty-copy">No screening questions configured for this position.</p>
+                }
+                else
+                {
+                    <ol class="job-posting-questions">
+                        @foreach (var question in posting.ScreeningQuestions.OrderBy(item => item.Id))
+                        {
+                            <li>@question.Question</li>
+                        }
+                    </ol>
+                }
+            </article>
+
+            <article class="customer-side-card admin-reveal">
                 <header><i class="bi bi-calendar-event"></i><h2>Interviews</h2></header>
                 @if (Model.Interviews.Count == 0)
                 {

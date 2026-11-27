@@ -6,14 +6,15 @@
     ViewData["BookingGuidance"] = Model.View == "calendar" ? "calendar" : "bookings";
     ViewData["BookingGuidanceRail"] = false;
     ViewData["TodaysBookings"] = Model.TodaysBookings;
-    ViewData["PendingApprovals"] = Model.Pending;
-    ViewData["PendingRefunds"] = 0; // Not available in this ViewModel
+    ViewData["PendingApprovals"] = Model.PendingApprovals;
+    ViewData["PendingRefunds"] = Model.PendingRefunds;
     ViewData["CourtOccupancy"] = Model.CourtOccupancy.ToString("N0") + "%";
     var eventsJson = System.Text.Json.JsonSerializer.Serialize(Model.CalendarEvents);
 }
 
 @section Styles {
     <link rel="stylesheet" href="~/css/crm.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/booking-groups.css" asp-append-version="true" />
     <style>
         .bookings-page .admin-action-button,
         .bookings-page .admin-secondary-button,
@@ -188,12 +189,18 @@
                         <tbody>
                             @foreach (var item in Model.Bookings)
                             {
-                                <tr>
+                                <tr class="booking-row @(item.BookingGroupId.HasValue ? "booking-row--grouped" : string.Empty)">
                                     <td data-label="Booking">
                                         <div class="crm-person-cell">
                                             <span class="crm-mini-avatar">@item.BookingNumber[0]</span>
                                             <div>
                                                 <strong>@item.BookingNumber</strong>
+                                                @if (item.BookingGroupId.HasValue)
+                                                {
+                                                    <a class="booking-group-chip" asp-action="Details" asp-route-id="@item.Id" title="Open booking group @item.GroupNumber">
+                                                        <i class="bi bi-collection"></i> @item.GroupNumber
+                                                    </a>
+                                                }
                                                 <small>@item.CreatedAt.ToString("dd MMM yyyy") @(item.IsWalkIn ? "Walk-in" : "")</small>
                                             </div>
                                         </div>

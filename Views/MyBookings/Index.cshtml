@@ -1,5 +1,7 @@
 @model IReadOnlyList<Booking>
 @using GameHub.Helpers
+@using GameHub.Models.Entities
+@using GameHub.Models.Enums
 @{
     ViewData["Title"] = "My Bookings";
     Layout = "_CustomerLayout";
@@ -8,10 +10,27 @@
     var totalSpent = (decimal)ViewBag.TotalSpent;
     var cancelledAmount = (decimal)ViewBag.CancelledAmount;
 
+    var groups = ViewBag.BookingGroups as Dictionary<int, BookingGroup> ?? new Dictionary<int, BookingGroup>();
+    var groupSlots = ViewBag.GroupSlots as ILookup<int, Booking> ?? Enumerable.Empty<Booking>().ToLookup(x => 0);
+
+    var entries = new List<(Booking? Booking, int? GroupId)>();
+    var seenGroups = new HashSet<int>();
+    foreach (var booking in Model)
+    {
+        if (booking.BookingGroupId is int groupId)
+        {
+            if (seenGroups.Add(groupId)) entries.Add((null, groupId));
+        }
+        else
+        {
+            entries.Add((booking, null));
+        }
+    }
+
     string BookingTone(BookingStatus status) => status switch
     {
         BookingStatus.Confirmed or BookingStatus.CheckedIn or BookingStatus.Completed => "tone-success",
-        BookingStatus.Pending or BookingStatus.InProgress => "tone-warn",
+        BookingStatus.Pending or BookingStatus.PendingApproval or BookingStatus.InProgress => "tone-warn",
         BookingStatus.Cancelled or BookingStatus.NoShow => "tone-danger",
         BookingStatus.Rescheduled => "tone-info",
         _ => "tone-muted"
@@ -25,6 +44,40 @@
         PaymentStatus.Refunded => "tone-info",
         _ => "tone-muted"
     };
+
+    BookingStatus ResolveGroupStatus(IReadOnlyList<Booking> slots, BookingStatus fallback)
+    {
+        if (slots.Count == 0) return fallback;
+        if (slots.All(s => s.Status == BookingStatus.Cancelled)) return BookingStatus.Cancelled;
+        if (slots.All(s => s.Status == BookingStatus.Completed)) return BookingStatus.Completed;
+        if (slots.Any(s => s.Status is BookingStatus.Pending or BookingStatus.PendingApproval)) return BookingStatus.PendingApproval;
+        if (slots.Any(s => s.Status is BookingStatus.InProgress or BookingStatus.CheckedIn)) return BookingStatus.InProgress;
+        if (slots.Any(s => s.Status == BookingStatus.Confirmed)) return BookingStatus.Confirmed;
+        return slots.FirstOrDefault(s => s.Status != BookingStatus.Cancelled)?.Status ?? fallback;
+    }
+
+    PaymentStatus? ResolveGroupPayment(IReadOnlyList<Booking> slots)
+    {
+        if (slots.Count == 0) return null;
+        var first = slots[0].PaymentStatus;
+        return slots.All(s => s.PaymentStatus == first) ? first : null;
+    }
+
+    string JoinLimited(IEnumerable<string?> values)
+    {
+        var list = values.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).Distinct().ToList();
+        if (list.Count == 0) return "—";
+        return list.Count <= 2 ? string.Join(" · ", list) : string.Join(" · ", list.Take(2)) + $" +{list.Count - 2}";
+    }
+
+    string FormatRange(IReadOnlyList<Booking> slots)
+    {
+        var first = slots.Min(s => s.BookingDate);
+        var last = slots.Max(s => s.BookingDate);
+        return first == last
+            ? first.ToString("ddd, dd MMM yyyy")
+            : $"{first.ToString("dd MMM")} – {last.ToString("ddd, dd MMM yyyy")}";
+    }
 }
 <section class="my-bookings-page portal-page">
     <div class="container">
@@ -85,28 +138,137 @@
         </div>
 
         <div class="portal-records">
-            @foreach (var booking in Model)
+            @foreach (var entry in entries)
             {
-                <article class="portal-record @BookingTone(booking.Status)">
-                    <div class="portal-record__main">
-                        <span class="portal-record__ref">@booking.BookingNumber</span>
-                        <h2 class="portal-record__title">@booking.Court?.Name</h2>
-                        <p class="portal-record__meta">@booking.Sport?.Name &middot; @booking.Facility?.Name</p>
-                    </div>
-                    <div class="portal-field">
-                        <span class="portal-field__label">Session</span>
-                        <span class="portal-field__value">@booking.BookingDate.ToString("MMM dd, yyyy")</span>
-                        <span class="portal-record__meta">@booking.StartTime.ToString("hh\\:mm tt") - @booking.EndTime.ToString("hh\\:mm tt")</span>
-                    </div>
-                    <div class="portal-record__badges">
-                        <span class="portal-badge @BookingTone(booking.Status)">@booking.Status.GetDisplayName()</span>
-                        <span class="portal-badge @PaymentTone(booking.PaymentStatus)">@booking.PaymentStatus.GetDisplayName()</span>
-                    </div>
-                    <div class="portal-record__action">
-                        <span class="portal-field__value portal-field__value--amount">@currency @booking.PaidAmount.ToString("N0")</span>
-                        <a class="btn-premium btn-compact" asp-action="Details" asp-route-id="@booking.Id">View Details</a>
-                    </div>
-                </article>
+                if (entry.GroupId is int groupId)
+                {
+                    var slots = groupSlots[groupId].ToList();
+                    if (slots.Count == 0) { continue; }
+                    var group = groups.TryGetValue(groupId, out var foundGroup) ? foundGroup : null;
+                    var overall = ResolveGroupStatus(slots, group?.Status ?? slots[0].Status);
+                    var payment = ResolveGroupPayment(slots);
+                    var groupTotal = group?.TotalAmount ?? slots.Sum(s => s.TotalAmount);
+                    var groupPaid = group?.PaidAmount ?? slots.Sum(s => s.PaidAmount);
+                    var groupTax = group?.TaxTotal ?? slots.Sum(s => s.TaxAmount);
+                    var groupNumber = group?.GroupNumber ?? $"Group {groupId}";
+                    var cancelledSlots = slots.Count(s => s.Status == BookingStatus.Cancelled);
+                    var facilities = JoinLimited(slots.Select(s => s.Facility?.Name));
+                    var courts = JoinLimited(slots.Select(s => s.Court?.Name));
+                    var sports = JoinLimited(slots.Select(s => s.Sport?.Name));
+                    var totalMinutes = slots.Sum(s => Math.Max(0, s.DurationMinutes));
+                    var panelId = $"booking-group-slots-{groupId}";
+
+                    <article class="booking-group-card @BookingTone(overall)">
+                        <div class="booking-group-card__top">
+                            <div class="booking-group-card__identity">
+                                <span class="booking-group-card__icon"><i class="bi bi-collection"></i></span>
+                                <div>
+                                    <span class="booking-group-card__ref">Booking group · @groupNumber</span>
+                                    <h2>@slots.Count sessions at @facilities</h2>
+                                    <p>@sports · @courts</p>
+                                </div>
+                            </div>
+                            <div class="booking-group-card__badges">
+                                <span class="portal-badge @BookingTone(overall)">@overall.GetDisplayName()</span>
+                                @if (payment.HasValue)
+                                {
+                                    <span class="portal-badge @PaymentTone(payment.Value)">@payment.Value.GetDisplayName()</span>
+                                }
+                                else
+                                {
+                                    <span class="portal-badge tone-muted">Mixed payments</span>
+                                }
+                                @if (cancelledSlots > 0 && overall != BookingStatus.Cancelled)
+                                {
+                                    <span class="portal-badge tone-warn">@cancelledSlots of @slots.Count slots cancelled</span>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="booking-group-card__stats">
+                            <div>
+                                <span>Schedule</span>
+                                <strong>@FormatRange(slots)</strong>
+                                <small>@totalMinutes min in total</small>
+                            </div>
+                            <div>
+                                <span>Slots</span>
+                                <strong>@slots.Count sessions</strong>
+                                <small>One booking group</small>
+                            </div>
+                            <div>
+                                <span>Combined total</span>
+                                <strong>@currency @groupTotal.ToString("N0")</strong>
+                                <small>Incl. @currency @groupTax.ToString("N0") tax</small>
+                            </div>
+                            <div>
+                                <span>Paid</span>
+                                <strong>@currency @groupPaid.ToString("N0")</strong>
+                                <small>Single checkout payment</small>
+                            </div>
+                        </div>
+
+                        <div class="booking-group-card__footer">
+                            <button type="button" class="booking-group-toggle"
+                                    data-group-toggle
+                                    data-target="@panelId"
+                                    data-label-show="View @slots.Count slot bookings"
+                                    data-label-hide="Hide slot bookings"
+                                    aria-expanded="false"
+                                    aria-controls="@panelId">
+                                <span>View @slots.Count slot bookings</span>
+                                <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                            </button>
+                            <span class="booking-group-card__hint"><i class="bi bi-info-circle"></i> Each slot keeps its own date, status and actions.</span>
+                        </div>
+
+                        <div class="booking-group-card__slots" id="@panelId" hidden>
+                            @foreach (var slot in slots)
+                            {
+                                <article class="booking-slot-card @BookingTone(slot.Status)">
+                                    <div class="booking-slot-card__main">
+                                        <span class="booking-slot-card__ref">@slot.BookingNumber</span>
+                                        <strong>@slot.BookingDate.ToString("ddd, dd MMM yyyy")</strong>
+                                        <span>@slot.StartTime.ToString("hh\\:mm tt") – @slot.EndTime.ToString("hh\\:mm tt") · @slot.DurationMinutes min</span>
+                                    </div>
+                                    <div class="booking-slot-card__venue">
+                                        <strong>@slot.Court?.Name</strong>
+                                        <span>@slot.Sport?.Name · @slot.Facility?.Name</span>
+                                    </div>
+                                    <div class="booking-slot-card__badges">
+                                        <span class="portal-badge @BookingTone(slot.Status)">@slot.Status.GetDisplayName()</span>
+                                        <span class="portal-badge @PaymentTone(slot.PaymentStatus)">@slot.PaymentStatus.GetDisplayName()</span>
+                                    </div>
+                                    <span class="booking-slot-card__amount">@currency @slot.TotalAmount.ToString("N0")</span>
+                                    <a class="booking-slot-card__link" asp-action="Details" asp-route-id="@slot.Id">Details <i class="bi bi-arrow-up-right"></i></a>
+                                </article>
+                            }
+                        </div>
+                    </article>
+                }
+                else if (entry.Booking is Booking booking)
+                {
+                    <article class="portal-record @BookingTone(booking.Status)">
+                        <div class="portal-record__main">
+                            <span class="portal-record__ref">@booking.BookingNumber</span>
+                            <h2 class="portal-record__title">@booking.Court?.Name</h2>
+                            <p class="portal-record__meta">@booking.Sport?.Name &middot; @booking.Facility?.Name</p>
+                        </div>
+                        <div class="portal-field">
+                            <span class="portal-field__label">Session</span>
+                            <span class="portal-field__value">@booking.BookingDate.ToString("MMM dd, yyyy")</span>
+                            <span class="portal-record__meta">@booking.StartTime.ToString("hh\\:mm tt") - @booking.EndTime.ToString("hh\\:mm tt")</span>
+                        </div>
+                        <div class="portal-record__badges">
+                            <span class="portal-badge @BookingTone(booking.Status)">@booking.Status.GetDisplayName()</span>
+                            <span class="portal-badge @PaymentTone(booking.PaymentStatus)">@booking.PaymentStatus.GetDisplayName()</span>
+                        </div>
+                        <div class="portal-record__action">
+                            <span class="portal-field__value portal-field__value--amount">@currency @booking.PaidAmount.ToString("N0")</span>
+                            <a class="btn-premium btn-compact" asp-action="Details" asp-route-id="@booking.Id">View Details</a>
+                        </div>
+                    </article>
+                }
             }
 
             @if (!Model.Any())
@@ -147,4 +309,23 @@
 @section Styles {
     <link rel="stylesheet" href="~/css/my-bookings.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/customer-portal.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/booking-groups.css" asp-append-version="true" />
+}
+@section Scripts {
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('[data-group-toggle]').forEach(function (button) {
+                button.addEventListener('click', function () {
+                    const panel = document.getElementById(button.dataset.target);
+                    if (!panel) return;
+                    const isOpen = button.getAttribute('aria-expanded') === 'true';
+                    button.setAttribute('aria-expanded', String(!isOpen));
+                    button.classList.toggle('is-open', !isOpen);
+                    panel.hidden = isOpen;
+                    const label = button.querySelector('span');
+                    if (label) label.textContent = isOpen ? button.dataset.labelShow : button.dataset.labelHide;
+                });
+            });
+        });
+    </script>
 }
