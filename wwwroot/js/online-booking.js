@@ -22,10 +22,35 @@
         const token = form?.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
         const currency = document.querySelector('[data-summary-total]')?.textContent || '';
         const customerPanel = document.querySelector('[data-customer-panel]');
+        const courtOptions = Array.from(document.querySelectorAll('[data-court-option]'));
+        const courtInput = document.querySelector('[data-booking-court]');
+        const courtCapacityById = new Map(courtOptions.map((button) => [Number(button.dataset.courtOption), Number(button.dataset.courtCapacity) || 0]));
+        const courtNameById = new Map(courtOptions.map((button) => [Number(button.dataset.courtOption), button.dataset.courtName || 'Court']));
+        const courtSportNameById = new Map(courtOptions.map((button) => [Number(button.dataset.courtOption), button.dataset.courtSportName || 'Sport']));
+        let activeCourtId = Number(root.dataset.courtId) || Number(courtInput?.value) || 0;
+        const courtIdOf = (slot) => slot.courtId || activeCourtId;
         const cart = [];
 
-        const slotKey = (date, start, duration) => `${date}|${start}|${duration}`;
-        const currentKey = (start) => slotKey(dateInput?.value, start, durationHidden?.value);
+        const slotKey = (courtId, date, start, duration) => `${courtId}|${date}|${start}|${duration}`;
+        const currentKey = (start) => slotKey(activeCourtId, dateInput?.value, start, durationHidden?.value);
+
+        function selectCourt(id, reload = true) {
+            const courtId = Number(id);
+            if (!courtId) return;
+            activeCourtId = courtId;
+            root.dataset.courtId = String(courtId);
+            if (courtInput) courtInput.value = String(courtId);
+            const sportId = courtOptions.find((button) => Number(button.dataset.courtOption) === courtId)?.dataset.courtSport;
+            if (sportId) root.dataset.sportId = sportId;
+            courtOptions.forEach((button) => button.classList.toggle('selected', Number(button.dataset.courtOption) === courtId));
+            syncPlayerLimit();
+            markGridSelections();
+            if (reload) loadSlots();
+        }
+
+        courtOptions.forEach((button) => {
+            button.addEventListener('click', () => selectCourt(button.dataset.courtOption));
+        });
 
         document.querySelectorAll('[data-quick-date]').forEach((button) => {
             button.addEventListener('click', () => {
@@ -55,11 +80,12 @@
         });
 
         async function loadSlots() {
-            if (!dateInput?.value || !durationHidden?.value) return;
+            if (!dateInput?.value || !durationHidden?.value || !activeCourtId) return;
+            const courtName = courtNameById.get(activeCourtId) || 'court';
             slotState.textContent = 'Loading live availability...';
             slotGrid.innerHTML = Array.from({ length: 6 }).map(() => '<button class="slot-card" disabled><strong>Loading</strong><span>Please wait</span></button>').join('');
             try {
-                const url = `${root.dataset.availabilityUrl}?courtId=${root.dataset.courtId}&bookingDate=${dateInput.value}&durationMinutes=${durationHidden.value}`;
+                const url = `${root.dataset.availabilityUrl}?courtId=${activeCourtId}&bookingDate=${dateInput.value}&durationMinutes=${durationHidden.value}`;
                 const response = await fetch(url);
                 const data = await response.json();
                 if (!data.success) {
@@ -68,7 +94,7 @@
                     return;
                 }
 
-                slotState.textContent = data.slots.length ? 'Select one or more available times below.' : 'No schedule or available slots for this selection.';
+                slotState.textContent = data.slots.length ? `${courtName} · Select one or more available times below.` : `${courtName} · No schedule or available slots for this selection.`;
                 slotGrid.innerHTML = data.slots.map((slot) => `
                     <button type="button" class="slot-card" ${slot.isAvailable ? '' : 'disabled'} data-slot-start="${escapeHtml(slot.startTime)}" data-slot-display="${escapeHtml(slot.displayTime)}" data-slot-price="${escapeHtml(slot.formattedPrice)}">
                         <strong>${escapeHtml(slot.displayTime)}</strong>
@@ -88,18 +114,20 @@
         }
 
         function toggleSlot(button) {
-            if (!dateInput?.value || !durationHidden?.value) return;
+            if (!dateInput?.value || !durationHidden?.value || !activeCourtId) return;
             const key = currentKey(button.dataset.slotStart);
             const existing = cart.findIndex((slot) => slot.key === key);
             if (existing >= 0) {
                 cart.splice(existing, 1);
             } else {
                 if (cart.length >= maxSlots) {
-                    toast('warning', 'Slot Limit Reached', `You can select a maximum of ${maxSlots} slots per booking, including across different dates.`);
+                    toast('warning', 'Slot Limit Reached', `You can select a maximum of ${maxSlots} slots per booking, including across different dates and courts.`);
                     return;
                 }
                 cart.push({
                     key,
+                    courtId: activeCourtId,
+                    courtName: courtNameById.get(activeCourtId) || 'Court',
                     date: dateInput.value,
                     start: button.dataset.slotStart,
                     display: button.dataset.slotDisplay,
@@ -116,14 +144,28 @@
             });
         }
 
+        function syncPlayerLimit() {
+            if (!playerCount) return;
+            const courtsInCart = [...new Set(cart.map((slot) => courtIdOf(slot)))];
+            const ids = courtsInCart.length ? courtsInCart : (activeCourtId ? [activeCourtId] : []);
+            const capacities = ids.map((id) => courtCapacityById.get(id) || 0).filter((value) => value > 0);
+            const capacity = capacities.length ? Math.min(...capacities) : Number(playerCount.max) || 4;
+            playerCount.max = String(capacity);
+            if (Number(playerCount.value) > capacity) playerCount.value = String(capacity);
+            const playersLabel = document.querySelector('[data-summary-players]');
+            if (playersLabel) playersLabel.textContent = playerCount.value || '1';
+        }
+
         function syncCart() {
-            const ordered = [...cart].sort((a, b) => a.date === b.date ? a.start.localeCompare(b.start) : a.date.localeCompare(b.date));
+            const ordered = [...cart].sort((a, b) => a.date === b.date
+                ? (a.start === b.start ? a.courtId - b.courtId : a.start.localeCompare(b.start))
+                : a.date.localeCompare(b.date));
             if (slotCart) slotCart.hidden = ordered.length === 0;
             if (slotCartCount) slotCartCount.textContent = String(ordered.length);
             if (slotCartList) {
                 slotCartList.innerHTML = ordered.map((slot) => `
                     <li>
-                        <span><i class="bi bi-calendar-check"></i> ${escapeHtml(slot.date)} · ${escapeHtml(slot.display)}</span>
+                        <span><i class="bi bi-calendar-check"></i> ${escapeHtml(slot.courtName)} · ${escapeHtml(slot.date)} · ${escapeHtml(slot.display)}</span>
                         <span>${escapeHtml(slot.price)} <button type="button" data-slot-remove="${escapeHtml(slot.key)}" aria-label="Remove slot"><i class="bi bi-x-lg"></i></button></span>
                     </li>`).join('');
                 slotCartList.querySelectorAll('[data-slot-remove]').forEach((button) => {
@@ -136,25 +178,35 @@
             }
             if (slotCartInputs) {
                 slotCartInputs.innerHTML = ordered.map((slot, index) => `
+                    <input type="hidden" name="Slots[${index}].CourtId" value="${escapeHtml(String(courtIdOf(slot)))}" />
                     <input type="hidden" name="Slots[${index}].BookingDate" value="${escapeHtml(slot.date)}" />
                     <input type="hidden" name="Slots[${index}].StartTime" value="${escapeHtml(slot.start)}" />
                     <input type="hidden" name="Slots[${index}].DurationMinutes" value="${escapeHtml(String(slot.duration))}" />`).join('');
             }
 
             const first = ordered[0];
+            const distinctCourts = [...new Set(ordered.map((slot) => slot.courtName))];
             const dateLabel = document.querySelector('[data-summary-date]');
             const timeLabel = document.querySelector('[data-summary-time]');
             const durationLabel = document.querySelector('[data-summary-pricing]');
             const statusBadge = document.querySelector('[data-summary-status]');
-            if (dateLabel) dateLabel.textContent = first ? (ordered.length > 1 ? `${ordered.length} dates` : first.date) : 'Not selected';
+            const courtsLabel = document.querySelector('[data-summary-courts]');
+            if (dateLabel) dateLabel.textContent = first ? (ordered.length > 1 ? `${ordered.length} sessions · ${distinctCourts.length} court${distinctCourts.length > 1 ? 's' : ''}` : first.date) : 'Not selected';
             if (timeLabel) timeLabel.textContent = first ? (ordered.length > 1 ? `${ordered.length} slots selected` : first.display) : 'Choose a slot';
             if (durationLabel) durationLabel.textContent = first ? `${first.duration} minutes` : 'Awaiting slot';
             if (statusBadge) statusBadge.textContent = first ? `${ordered.length}/${maxSlots} selected` : 'Awaiting slot';
+            if (courtsLabel) courtsLabel.textContent = distinctCourts.length ? distinctCourts.join(' · ') : 'Not selected';
+            const sportLabel = document.querySelector('[data-summary-sport]');
+            if (sportLabel) {
+                const sports = [...new Set(ordered.map((slot) => courtSportNameById.get(courtIdOf(slot)) || 'Sport'))];
+                sportLabel.textContent = sports.length ? sports.join(' · ') : (courtSportNameById.get(activeCourtId) || sportLabel.textContent);
+            }
             if (summarySlotList) {
                 summarySlotList.hidden = ordered.length < 2;
-                summarySlotList.innerHTML = ordered.map((slot) => `<li><span>${escapeHtml(slot.date)}</span><strong>${escapeHtml(slot.display)}</strong></li>`).join('');
+                summarySlotList.innerHTML = ordered.map((slot) => `<li><span>${escapeHtml(slot.date)} · ${escapeHtml(slot.courtName)}</span><strong>${escapeHtml(slot.display)}</strong></li>`).join('');
             }
 
+            syncPlayerLimit();
             markGridSelections();
             calculatePrice();
         }

@@ -43,7 +43,7 @@
                                 <strong>@(booking != null ? booking.BookingDate.ToString("ddd, dd MMM yyyy") : receipt.ReceiptDate.ToString("ddd, dd MMM yyyy"))</strong>
                                 @if (booking != null)
                                 {
-                                    <small>@booking.StartTime.ToString("hh\\:mm tt") – @booking.EndTime.ToString("hh\\:mm tt") · @booking.DurationMinutes min</small>
+                                    <small>@(string.IsNullOrWhiteSpace(booking.Court?.Name) ? "" : booking.Court!.Name + " · ")@booking.StartTime.ToString("hh\\:mm tt") – @booking.EndTime.ToString("hh\\:mm tt") · @booking.DurationMinutes min</small>
                                 }
                             </div>
                             <span class="payment-slot__amount">@currency @receipt.AmountPaid.ToString("N0")</span>

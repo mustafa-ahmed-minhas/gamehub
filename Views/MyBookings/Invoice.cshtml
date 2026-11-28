@@ -24,6 +24,10 @@
     var billBalance = isGrouped ? Math.Max(0, group!.TotalAmount - group.PaidAmount) : Model.BalanceAmount;
     var firstSlot = isGrouped ? groupSlots[0] : booking;
     var lastSlot = isGrouped ? groupSlots[^1] : booking;
+    var courtNames = groupSlots.Select(x => x.Court?.Name).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).Distinct().ToList();
+    var sportNames = groupSlots.Select(x => x.Sport?.Name).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).Distinct().ToList();
+    var courtSummary = isGrouped && courtNames.Count > 1 ? string.Join(", ", courtNames) : (firstSlot?.Court?.Name ?? Model.CourtName);
+    var sportSummary = isGrouped && sportNames.Count > 1 ? string.Join(", ", sportNames) : Model.SportName;
 }
 
 <section class="document-preview-page">
@@ -88,9 +92,9 @@
                 <div class="doc-card">
                     <span>Booking Details</span>
                     <dl class="doc-mini-list">
-                        <div><dt>Sport</dt><dd>@Model.SportName</dd></div>
+                        <div><dt>Sport</dt><dd>@sportSummary</dd></div>
                         <div><dt>Facility</dt><dd>@(booking?.Facility?.Name ?? "GameHub Facility")</dd></div>
-                        <div><dt>Court</dt><dd>@Model.CourtName</dd></div>
+                        <div><dt>Court</dt><dd>@courtSummary</dd></div>
                         @if (isGrouped)
                         {
                             <div><dt>Schedule</dt><dd>@(firstSlot!.BookingDate == lastSlot!.BookingDate

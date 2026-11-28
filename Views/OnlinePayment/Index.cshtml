@@ -213,15 +213,15 @@
 
             <div class="booking-summary-card">
                 <span class="eyebrow-pill"><i class="bi bi-calendar2-check"></i> Booking Summary</span>
-                <h2>@Model.CourtName</h2>
-                <p>@Model.SportName · @Model.BookingDate.ToString("MMM dd, yyyy")</p>
+                <h2>@(Model.IsMultiCourt ? "Multi-Court Booking" : Model.CourtName)</h2>
+                <p>@(Model.IsMultiCourt ? Model.CourtsSummary : $"{Model.SportName} · {Model.BookingDate.ToString("MMM dd, yyyy")}")</p>
                 <div class="booking-summary-list">
                     <div><i class="bi bi-person"></i><span>Customer</span><strong>@Model.CustomerName</strong></div>
                     @if (Model.Slots.Count > 1)
                     {
                         foreach (var slot in Model.Slots)
                         {
-                            <div><i class="bi bi-clock"></i><span>@slot.BookingDate.ToString("MMM dd")</span><strong>@slot.StartTime.ToString("hh:mm tt") - @slot.EndTime.ToString("hh:mm tt")</strong></div>
+                            <div><i class="bi bi-clock"></i><span>@slot.BookingDate.ToString("MMM dd")@(string.IsNullOrWhiteSpace(slot.CourtName) ? "" : " · " + slot.CourtName)</span><strong>@slot.StartTime.ToString("hh:mm tt") - @slot.EndTime.ToString("hh:mm tt")</strong></div>
                         }
                     }
                     else

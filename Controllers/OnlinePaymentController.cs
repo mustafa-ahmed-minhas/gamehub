@@ -163,6 +163,7 @@ namespace GameHub.Controllers
             if (transaction == null || transaction.BookingId == null) return RedirectToAction("NotFound", "Error");
             var receipts = await _dbContext.PaymentReceipts.AsNoTracking()
                 .Include(x => x.Booking)
+                    .ThenInclude(x => x!.Court)
                 .Where(x => x.PaymentTransactionId == transaction.Id)
                 .OrderBy(x => x.Id)
                 .ToListAsync();
@@ -628,6 +629,8 @@ namespace GameHub.Controllers
                     {
                         new()
                         {
+                            CourtId = checkout.CourtId, SportId = checkout.SportId, FacilityId = checkout.FacilityId,
+                            CourtName = checkout.CourtName, SportName = checkout.SportName, FacilityName = checkout.FacilityName,
                             BookingDate = checkout.BookingDate, StartTime = checkout.StartTime, EndTime = checkout.EndTime,
                             DurationMinutes = checkout.DurationMinutes, CustomerMembershipId = checkout.CustomerMembershipId,
                             BaseAmount = checkout.BaseAmount, MembershipDiscountAmount = checkout.MembershipDiscountAmount,
@@ -636,17 +639,31 @@ namespace GameHub.Controllers
                     };
                 if (slots.Count > OnlineBookingController.MaxSlotsPerBooking) return (false, "Checkout contains too many slots. Please start a new booking.");
 
-                // Every slot is rechecked inside the serializable transaction, and the slots must
-                // not overlap each other either.
+                // Multi-court checkouts mix courts, so each slot is pinned to its own court
+                // and every court used by the order must still be bookable.
+                var courtIds = slots.Select(x => x.CourtId > 0 ? x.CourtId : checkout.CourtId).Distinct().ToList();
+                var courts = await _dbContext.Courts.Include(x => x.Sport).Include(x => x.Facility)
+                    .Where(x => courtIds.Contains(x.Id)).ToListAsync();
+                if (courts.Count != courtIds.Count) return (false, "One of the selected courts is no longer available.");
+                if (courts.Any(x => !x.IsActive || !x.Sport.IsActive || !x.Facility.IsActive || x.Status is CourtStatus.Closed or CourtStatus.Maintenance))
+                {
+                    return (false, "One of the selected courts is no longer available.");
+                }
+                Court CourtFor(OnlineBookingCheckoutSlot slot) => courts.First(x => x.Id == (slot.CourtId > 0 ? slot.CourtId : checkout.CourtId));
+
+                // Every slot is rechecked inside the serializable transaction, and slots on
+                // the same court must not overlap each other either.
                 for (var i = 0; i < slots.Count; i++)
                 {
                     var slot = slots[i];
-                    var available = await _validationService.CheckAvailabilityAsync(checkout.CourtId, slot.BookingDate, slot.StartTime, slot.EndTime);
+                    var slotCourt = CourtFor(slot);
+                    if (checkout.PlayerCount > slotCourt.Capacity) return (false, $"{slotCourt.Name} allows up to {slotCourt.Capacity} players. Your test payment has been reversed. Please adjust the player count.");
+                    var available = await _validationService.CheckAvailabilityAsync(slotCourt.Id, slot.BookingDate, slot.StartTime, slot.EndTime);
                     if (!available.IsAvailable)
                     {
                         return (false, "This time slot became unavailable before confirmation. Your test payment has been reversed. Please select another slot.");
                     }
-                    if (slots.Take(i).Any(previous => previous.BookingDate == slot.BookingDate && previous.StartTime < slot.EndTime && slot.StartTime < previous.EndTime))
+                    if (slots.Take(i).Any(previous => CourtFor(previous).Id == slotCourt.Id && previous.BookingDate == slot.BookingDate && previous.StartTime < slot.EndTime && slot.StartTime < previous.EndTime))
                     {
                         return (false, "The checkout contains overlapping time slots. Your test payment has been reversed. Please select distinct slots.");
                     }
@@ -659,13 +676,14 @@ namespace GameHub.Controllers
                 var createdBookings = new List<Booking>();
                 foreach (var slot in slots)
                 {
+                    var slotCourt = CourtFor(slot);
                     var booking = new Booking
                     {
                         BookingNumber = await GenerateBookingNumberAsync(settings),
                         CustomerId = checkout.CustomerId,
-                        SportId = checkout.SportId,
-                        FacilityId = checkout.FacilityId,
-                        CourtId = checkout.CourtId,
+                        SportId = slotCourt.SportId,
+                        FacilityId = slotCourt.FacilityId,
+                        CourtId = slotCourt.Id,
                         CustomerMembershipId = slot.CustomerMembershipId,
                         BookingDate = slot.BookingDate,
                         StartTime = slot.StartTime,
@@ -736,8 +754,8 @@ namespace GameHub.Controllers
                         CustomerEmail = customer.Email ?? "",
                         CustomerPhone = customer.PrimaryPhone,
                         BookingNumber = booking.BookingNumber,
-                        CourtName = court.Name,
-                        SportName = court.Sport.Name,
+                        CourtName = slotCourt.Name,
+                        SportName = slotCourt.Sport.Name,
                         BookingDate = booking.BookingDate,
                         StartTime = booking.StartTime,
                         EndTime = booking.EndTime,
@@ -795,7 +813,7 @@ namespace GameHub.Controllers
                         TotalAmount = Math.Round(createdBookings.Sum(x => x.TotalAmount), 2),
                         PaidAmount = Math.Round(createdBookings.Sum(x => x.PaidAmount), 2),
                         CheckoutToken = checkout.CheckoutToken,
-                        Notes = $"Created from website checkout with {createdBookings.Count} slots.",
+                        Notes = $"Created from website checkout with {createdBookings.Count} slots across {courts.Count} court(s).",
                         CreatedAt = DateTime.UtcNow
                     };
                     _dbContext.BookingGroups.Add(bookingGroup);
@@ -834,6 +852,8 @@ namespace GameHub.Controllers
             CustomerName = checkout.CustomerName,
             CourtName = checkout.CourtName,
             SportName = checkout.SportName,
+            IsMultiCourt = checkout.IsMultiCourt || checkout.Slots.Select(x => x.CourtId).Where(x => x > 0).Distinct().Count() > 1,
+            CourtsSummary = checkout.CourtsSummary ?? (checkout.Slots.Any() ? string.Join(" · ", checkout.Slots.Select(x => x.CourtName).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct()) : checkout.CourtName),
             BookingDate = checkout.BookingDate,
             StartTime = checkout.StartTime,
             EndTime = checkout.EndTime,

@@ -24,5 +24,22 @@ namespace GameHub.Models.ViewModels
         public IReadOnlyList<string> OperatingSummary { get; set; } = Array.Empty<string>();
         public bool IsCustomerSignedIn { get; set; }
         public bool EmailVerified { get; set; }
+
+        /// <summary>
+        /// Every court the customer may add slots from. A single checkout can mix
+        /// courts, while the five-slot limit stays shared across the whole order.
+        /// </summary>
+        public IReadOnlyList<OnlineBookingCourtOptionViewModel> AvailableCourts { get; set; } = Array.Empty<OnlineBookingCourtOptionViewModel>();
+    }
+
+    public class OnlineBookingCourtOptionViewModel
+    {
+        public int CourtId { get; set; }
+        public int SportId { get; set; }
+        public string CourtName { get; set; } = string.Empty;
+        public string SportName { get; set; } = string.Empty;
+        public string FacilityName { get; set; } = string.Empty;
+        public int Capacity { get; set; }
+        public decimal? StartingPrice { get; set; }
     }
 }

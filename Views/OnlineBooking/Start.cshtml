@@ -28,7 +28,7 @@
         <div class="booking-grid">
         <form asp-action="Review" method="post" class="booking-flow-card" data-booking-form>
             @Html.AntiForgeryToken()
-            <input type="hidden" name="CourtId" value="@Model.CourtId" />
+            <input type="hidden" name="CourtId" value="@Model.CourtId" data-booking-court />
             <input type="hidden" name="DurationMinutes" data-duration-hidden value="@Model.DurationOptions.FirstOrDefault()" />
             <div data-slot-cart-inputs></div>
 
@@ -39,6 +39,21 @@
                 <span>4 Review</span>
                 <span>5 Checkout</span>
             </div>
+
+            <section class="booking-section">
+                <h2>Choose court</h2>
+                <p>Pick a court for the next slot. One checkout can combine up to @GameHub.Controllers.OnlineBookingController.MaxSlotsPerBooking sessions across courts, and the limit is shared across the whole order.</p>
+                <div class="court-option-grid" data-court-options>
+                    @foreach (var option in Model.AvailableCourts)
+                    {
+                        <button type="button" class="court-option-card @(option.CourtId == Model.CourtId ? "selected" : "")" data-court-option="@option.CourtId" data-court-sport="@option.SportId" data-court-sport-name="@option.SportName" data-court-name="@option.CourtName" data-court-capacity="@option.Capacity">
+                            <strong>@option.CourtName</strong>
+                            <span>@option.SportName · @option.FacilityName</span>
+                            <small>@option.Capacity players@(option.StartingPrice.HasValue ? $" · From {Model.CurrencySymbol} {option.StartingPrice:N0}" : "")</small>
+                        </button>
+                    }
+                </div>
+            </section>
 
             <section class="booking-section">
                 <h2>Select date</h2>
@@ -66,7 +81,7 @@
 
             <section class="booking-section">
                 <h2>Choose available time</h2>
-                <p>Select up to @GameHub.Controllers.OnlineBookingController.MaxSlotsPerBooking slots in total, including different dates. Pick a date above, choose times, then change the date to add more.</p>
+                <p>Select up to @GameHub.Controllers.OnlineBookingController.MaxSlotsPerBooking slots in total, including different dates and courts. Pick a court, date and time, then switch the court or date to add more.</p>
                 <div class="slot-state" data-slot-state>Choose a date and duration to load live slots.</div>
                 <div class="slot-grid" data-slot-grid></div>
                 <div class="slot-cart" data-slot-cart hidden>
@@ -158,8 +173,12 @@
                     <strong>@Model.CourtName</strong>
                 </div>
                 <div class="summary-row">
-                    <span><i class="bi bi-dribbble"></i> Sport</span>
-                    <strong>@Model.SportName</strong>
+                    <span><i class="bi bi-trophy"></i> Sport</span>
+                    <strong data-summary-sport>@Model.SportName</strong>
+                </div>
+                <div class="summary-row">
+                    <span><i class="bi bi-buildings"></i> Courts in Cart</span>
+                    <strong data-summary-courts>Not selected</strong>
                 </div>
                 <div class="summary-row">
                     <span><i class="bi bi-building"></i> Facility</span>
@@ -250,6 +269,33 @@
         }
         .duration-card strong {
             letter-spacing: -.02em;
+        }
+        .court-option-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 10px;
+            margin-top: 6px;
+        }
+        .court-option-card {
+            display: grid;
+            gap: 4px;
+            text-align: left;
+            padding: 14px 16px;
+            border-radius: 16px;
+            border: 1px solid rgba(214, 166, 82, .22);
+            background: #fff;
+            color: #171614;
+            cursor: pointer;
+            box-shadow: 0 10px 24px rgba(17, 16, 14, .05);
+            transition: border-color .18s ease, box-shadow .18s ease;
+        }
+        .court-option-card strong { font-size: .98rem; }
+        .court-option-card span { color: #6d6458; font-weight: 700; font-size: .82rem; }
+        .court-option-card small { color: #8a7f70; font-weight: 700; font-size: .76rem; }
+        .court-option-card.selected {
+            border-color: rgba(214, 166, 82, .9);
+            box-shadow: 0 0 0 3px rgba(214, 166, 82, .16);
+            background: #fffaf2;
         }
         .booking-date-input {
             box-shadow: 0 10px 24px rgba(17, 16, 14, .05);

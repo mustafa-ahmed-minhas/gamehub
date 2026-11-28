@@ -11,6 +11,8 @@ namespace GameHub.Models.Checkout
         public string SportName { get; set; } = string.Empty;
         public string FacilityName { get; set; } = string.Empty;
         public string CourtName { get; set; } = string.Empty;
+        public bool IsMultiCourt { get; set; }
+        public string? CourtsSummary { get; set; }
         public string CustomerName { get; set; } = string.Empty;
         public string CustomerCode { get; set; } = string.Empty;
         public string CurrencySymbol { get; set; } = "Rs";

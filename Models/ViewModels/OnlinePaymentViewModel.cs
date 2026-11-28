@@ -29,6 +29,8 @@ namespace GameHub.Models.ViewModels
         public string CustomerName { get; set; } = string.Empty;
         public string CourtName { get; set; } = string.Empty;
         public string SportName { get; set; } = string.Empty;
+        public bool IsMultiCourt { get; set; }
+        public string? CourtsSummary { get; set; }
         public DateOnly BookingDate { get; set; }
         public TimeOnly StartTime { get; set; }
         public TimeOnly EndTime { get; set; }

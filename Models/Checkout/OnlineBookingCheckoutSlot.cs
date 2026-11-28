@@ -2,10 +2,17 @@ namespace GameHub.Models.Checkout
 {
     /// <summary>
     /// A priced slot inside a checkout session. One session can hold up to five
-    /// slots; the amounts are always recalculated on the server.
+    /// slots across one or more courts; the amounts are always recalculated on the
+    /// server. The court fields pin every slot to the court it was priced on.
     /// </summary>
     public class OnlineBookingCheckoutSlot
     {
+        public int CourtId { get; set; }
+        public int SportId { get; set; }
+        public int FacilityId { get; set; }
+        public string CourtName { get; set; } = string.Empty;
+        public string SportName { get; set; } = string.Empty;
+        public string FacilityName { get; set; } = string.Empty;
         public DateOnly BookingDate { get; set; }
         public TimeOnly StartTime { get; set; }
         public TimeOnly EndTime { get; set; }

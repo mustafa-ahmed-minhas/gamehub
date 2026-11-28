@@ -14,12 +14,12 @@
             <p>Your slot is not secured until full payment is completed.</p>
             <div class="review-list premium-review-list">
                 <div><i class="bi bi-person"></i><strong>Customer</strong><span>@Model.CustomerName (@Model.CustomerCode)</span></div>
-                <div><i class="bi bi-geo-alt"></i><strong>Court</strong><span>@Model.CourtName · @Model.SportName</span></div>
+                <div><i class="bi bi-geo-alt"></i><strong>@(Model.IsMultiCourt ? "Courts" : "Court")</strong><span>@(Model.IsMultiCourt ? Model.CourtsSummary : $"{Model.CourtName} · {Model.SportName}")</span></div>
                 @if (Model.Slots.Count > 1)
                 {
                     foreach (var slot in Model.Slots)
                     {
-                        <div><i class="bi bi-calendar3"></i><strong>@slot.BookingDate.ToString("ddd, MMM dd")</strong><span>@slot.StartTime.ToString("hh:mm tt") - @slot.EndTime.ToString("hh:mm tt") · @slot.DurationMinutes min</span></div>
+                        <div><i class="bi bi-calendar3"></i><strong>@slot.BookingDate.ToString("ddd, MMM dd")</strong><span>@(string.IsNullOrWhiteSpace(slot.CourtName) ? "" : slot.CourtName + " · ")@slot.StartTime.ToString("hh:mm tt") - @slot.EndTime.ToString("hh:mm tt") · @slot.DurationMinutes min</span></div>
                     }
                 }
                 else

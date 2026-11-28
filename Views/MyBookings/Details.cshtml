@@ -61,6 +61,7 @@
     var groupSchedule = groupFirstDate == groupLastDate
         ? groupFirstDate.ToString("ddd, dd MMM yyyy")
         : $"{groupFirstDate.ToString("dd MMM")} – {groupLastDate.ToString("ddd, dd MMM yyyy")}";
+    var groupCourtSummary = string.Join(", ", slots.Select(s => s.Court?.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!).Distinct());
 }
 <section class="my-bookings-page portal-page mb-detail-page">
     <div class="container mb-detail-shell">
@@ -82,7 +83,9 @@
                         }
                     </div>
                 </div>
-                <p class="mb-hero__sub">@Model.Court?.Name · @Model.Sport?.Name · @Model.Facility?.Name</p>
+                <p class="mb-hero__sub">@(isGrouped
+                    ? $"{(string.IsNullOrWhiteSpace(groupCourtSummary) ? "Multiple courts" : groupCourtSummary)} · {slots.Count} sessions"
+                    : $"{Model.Court?.Name} · {Model.Sport?.Name} · {Model.Facility?.Name}")</p>
                 <div class="mb-hero__meta">
                     <span><i class="bi bi-calendar3"></i> @Model.BookingDate.ToString("ddd, dd MMM yyyy")</span>
                     <span><i class="bi bi-clock"></i> @Model.StartTime.ToString("hh\\:mm tt") – @Model.EndTime.ToString("hh\\:mm tt")</span>
