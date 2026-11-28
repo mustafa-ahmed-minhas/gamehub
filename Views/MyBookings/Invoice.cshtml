@@ -8,6 +8,22 @@
     var membership = booking?.CustomerMembership?.MembershipNumber ?? customer?.MembershipNumber ?? "No membership applied";
     var duration = booking?.DurationMinutes ?? (int)(Model.EndTime.ToTimeSpan() - Model.StartTime.ToTimeSpan()).TotalMinutes;
     var paymentStatus = Model.IsPaid ? "Paid" : "Balance Due";
+
+    // A booking group is invoiced per slot but billed as one commercial unit, so the customer
+    // invoice has to render every slot and the combined totals rather than a single session.
+    var group = ViewBag.BookingGroup as BookingGroup;
+    var groupSlots = ViewBag.GroupSlots as IReadOnlyList<Booking> ?? Array.Empty<Booking>();
+    var groupInvoices = ViewBag.GroupInvoices as IReadOnlyList<BookingInvoice> ?? Array.Empty<BookingInvoice>();
+    var isGrouped = group != null && groupSlots.Count > 1;
+    BookingInvoice? SlotInvoice(int bookingId) => groupInvoices.FirstOrDefault(x => x.BookingId == bookingId);
+    var billSubtotal = isGrouped ? group!.Subtotal : Model.Subtotal;
+    var billDiscount = isGrouped ? group!.DiscountTotal : Model.DiscountAmount;
+    var billTax = isGrouped ? group!.TaxTotal : Model.TaxAmount;
+    var billTotal = isGrouped ? group!.TotalAmount : Model.TotalAmount;
+    var billPaid = isGrouped ? group!.PaidAmount : Model.PaidAmount;
+    var billBalance = isGrouped ? Math.Max(0, group!.TotalAmount - group.PaidAmount) : Model.BalanceAmount;
+    var firstSlot = isGrouped ? groupSlots[0] : booking;
+    var lastSlot = isGrouped ? groupSlots[^1] : booking;
 }
 
 <section class="document-preview-page">
@@ -50,7 +66,7 @@
                     <span>Invoice Details</span>
                     <dl class="doc-mini-list">
                         <div><dt>Invoice Number</dt><dd>@Model.InvoiceNumber</dd></div>
-                        <div><dt>Booking Number</dt><dd>@Model.BookingNumber</dd></div>
+                        <div><dt>@(isGrouped ? "Booking Group" : "Booking Number")</dt><dd>@(isGrouped ? group!.GroupNumber : Model.BookingNumber)</dd></div>
                         <div><dt>Issue Date</dt><dd>@Model.InvoiceDate.ToString("MMM dd, yyyy")</dd></div>
                         <div><dt>Status</dt><dd>@paymentStatus</dd></div>
                     </dl>
@@ -75,9 +91,23 @@
                         <div><dt>Sport</dt><dd>@Model.SportName</dd></div>
                         <div><dt>Facility</dt><dd>@(booking?.Facility?.Name ?? "GameHub Facility")</dd></div>
                         <div><dt>Court</dt><dd>@Model.CourtName</dd></div>
-                        <div><dt>Date</dt><dd>@Model.BookingDate.ToString("dddd, MMM dd yyyy")</dd></div>
-                        <div><dt>Time</dt><dd>@Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</dd></div>
+                        @if (isGrouped)
+                        {
+                            <div><dt>Schedule</dt><dd>@(firstSlot!.BookingDate == lastSlot!.BookingDate
+                                ? firstSlot.BookingDate.ToString("dddd, MMM dd yyyy")
+                                : $"{firstSlot.BookingDate:dd MMM} – {lastSlot.BookingDate:dddd, dd MMM yyyy}")</dd></div>
+                            <div><dt>Time</dt><dd>@groupSlots.Count separate sessions (see breakdown)</dd></div>
+                        }
+                        else
+                        {
+                            <div><dt>Date</dt><dd>@Model.BookingDate.ToString("dddd, MMM dd yyyy")</dd></div>
+                            <div><dt>Time</dt><dd>@Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</dd></div>
+                        }
                         <div><dt>Duration</dt><dd>@duration minutes</dd></div>
+                        @if (isGrouped)
+                        {
+                            <div><dt>Sessions</dt><dd>@groupSlots.Count slots · @groupSlots.Sum(x => x.DurationMinutes) minutes total</dd></div>
+                        }
                         <div><dt>Players</dt><dd>@(booking?.PlayerCount.ToString() ?? "1")</dd></div>
                         <div><dt>Source</dt><dd>@(booking?.Source.GetDisplayName() ?? "Website")</dd></div>
                     </dl>
@@ -97,22 +127,48 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr>
-                            <td>
-                                <strong>@Model.CourtName booking</strong>
-                                <small>@Model.BookingDate.ToString("MMM dd, yyyy") · @Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</small>
-                            </td>
-                            <td>@Model.CurrencySymbol @Model.Subtotal.ToString("N0")</td>
-                            <td>@Model.CurrencySymbol @Model.DiscountAmount.ToString("N0")</td>
-                            <td>@Model.CurrencySymbol @Model.TaxAmount.ToString("N0")</td>
-                            <td>@Model.CurrencySymbol @Model.TotalAmount.ToString("N0")</td>
-                        </tr>
+                        @if (isGrouped)
+                        {
+                            foreach (var slot in groupSlots)
+                            {
+                                var slotInvoice = SlotInvoice(slot.Id);
+                                <tr>
+                                    <td>
+                                        <strong>@(slot.Court?.Name ?? Model.CourtName) booking · @slot.BookingNumber</strong>
+                                        <small>@slot.BookingDate.ToString("MMM dd, yyyy") · @slot.StartTime.ToString("hh:mm tt") - @slot.EndTime.ToString("hh:mm tt")</small>
+                                    </td>
+                                    <td>@Model.CurrencySymbol @((slotInvoice?.Subtotal ?? slot.BaseAmount).ToString("N0"))</td>
+                                    <td>@Model.CurrencySymbol @((slotInvoice?.DiscountAmount ?? slot.MembershipDiscountAmount).ToString("N0"))</td>
+                                    <td>@Model.CurrencySymbol @((slotInvoice?.TaxAmount ?? slot.TaxAmount).ToString("N0"))</td>
+                                    <td>@Model.CurrencySymbol @((slotInvoice?.TotalAmount ?? slot.TotalAmount).ToString("N0"))</td>
+                                </tr>
+                            }
+                        }
+                        else
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@Model.CourtName booking</strong>
+                                    <small>@Model.BookingDate.ToString("MMM dd, yyyy") · @Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</small>
+                                </td>
+                                <td>@Model.CurrencySymbol @Model.Subtotal.ToString("N0")</td>
+                                <td>@Model.CurrencySymbol @Model.DiscountAmount.ToString("N0")</td>
+                                <td>@Model.CurrencySymbol @Model.TaxAmount.ToString("N0")</td>
+                                <td>@Model.CurrencySymbol @Model.TotalAmount.ToString("N0")</td>
+                            </tr>
+                        }
                     </tbody>
                 </table>
                 <div class="doc-total-panel">
-                    <div><span>Total</span><strong>@Model.CurrencySymbol @Model.TotalAmount.ToString("N0")</strong></div>
-                    <div><span>Paid</span><strong>@Model.CurrencySymbol @Model.PaidAmount.ToString("N0")</strong></div>
-                    <div class="balance"><span>Balance</span><strong>@Model.CurrencySymbol @Model.BalanceAmount.ToString("N0")</strong></div>
+                    @if (isGrouped)
+                    {
+                        <div><span>Subtotal</span><strong>@Model.CurrencySymbol @billSubtotal.ToString("N0")</strong></div>
+                        <div><span>Discount</span><strong>@Model.CurrencySymbol @billDiscount.ToString("N0")</strong></div>
+                        <div><span>Tax</span><strong>@Model.CurrencySymbol @billTax.ToString("N0")</strong></div>
+                    }
+                    <div><span>Total</span><strong>@Model.CurrencySymbol @billTotal.ToString("N0")</strong></div>
+                    <div><span>Paid</span><strong>@Model.CurrencySymbol @billPaid.ToString("N0")</strong></div>
+                    <div class="balance"><span>Balance</span><strong>@Model.CurrencySymbol @billBalance.ToString("N0")</strong></div>
                 </div>
             </section>
 

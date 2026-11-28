@@ -4,6 +4,17 @@
     Layout = "_CustomerLayout";
     var booking = Model.Booking;
     var transaction = Model.PaymentTransaction;
+
+    // Multi-slot checkouts are paid once and split across per-slot receipt rows, so the
+    // customer receipt has to present every session in the group and the full bill.
+    var group = ViewBag.BookingGroup as BookingGroup;
+    var groupSlots = ViewBag.GroupSlots as IReadOnlyList<Booking> ?? Array.Empty<Booking>();
+    var groupReceipts = ViewBag.GroupReceipts as IReadOnlyList<PaymentReceipt> ?? Array.Empty<PaymentReceipt>();
+    var isGrouped = group != null && groupSlots.Count > 1;
+    var totalPaid = isGrouped ? groupReceipts.Sum(x => x.AmountPaid) : Model.AmountPaid;
+    var firstSlot = isGrouped ? groupSlots[0] : booking;
+    var lastSlot = isGrouped ? groupSlots[^1] : booking;
+    PaymentReceipt? SlotReceipt(int bookingId) => groupReceipts.FirstOrDefault(x => x.BookingId == bookingId);
 }
 
 <section class="document-preview-page receipt-preview-page">
@@ -23,8 +34,10 @@
                     <i class="bi bi-check2"></i>
                 </div>
                 <span class="doc-kicker">Payment Receipt</span>
-                <h1>@Model.CurrencySymbol @Model.AmountPaid.ToString("N0")</h1>
-                <p>Payment received successfully for booking @Model.BookingNumber.</p>
+                <h1>@Model.CurrencySymbol @totalPaid.ToString("N0")</h1>
+                <p>@(isGrouped
+                    ? $"Payment received successfully for booking group {group!.GroupNumber} ({groupSlots.Count} sessions)."
+                    : $"Payment received successfully for booking {Model.BookingNumber}.")</p>
                 <span class="doc-status paid-true">Paid</span>
             </header>
 
@@ -41,6 +54,42 @@
                 </div>
             </section>
 
+            @if (isGrouped)
+            {
+                <section class="doc-card doc-table-card">
+                    <span>Booking group @group!.GroupNumber · all sessions paid in one checkout</span>
+                    <table class="doc-money-table">
+                        <thead>
+                            <tr>
+                                <th>Session</th>
+                                <th>Receipt</th>
+                                <th>Amount</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var slot in groupSlots)
+                            {
+                                var slotReceipt = SlotReceipt(slot.Id);
+                                <tr>
+                                    <td>
+                                        <strong>@slot.BookingNumber · @(slot.Court?.Name ?? "Court")</strong>
+                                        <small>@slot.BookingDate.ToString("ddd, dd MMM yyyy") · @slot.StartTime.ToString("hh\\:mm tt") – @slot.EndTime.ToString("hh\\:mm tt")</small>
+                                    </td>
+                                    <td>@(slotReceipt?.ReceiptNumber ?? "—")</td>
+                                    <td>@Model.CurrencySymbol @((slotReceipt?.AmountPaid ?? slot.TotalAmount).ToString("N0"))</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    <div class="doc-total-panel" style="grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));">
+                        <div><span>Subtotal</span><strong>@Model.CurrencySymbol @group.Subtotal.ToString("N0")</strong></div>
+                        <div><span>Discount</span><strong>@Model.CurrencySymbol @group.DiscountTotal.ToString("N0")</strong></div>
+                        <div><span>Tax</span><strong>@Model.CurrencySymbol @group.TaxTotal.ToString("N0")</strong></div>
+                        <div class="balance"><span>Total paid</span><strong>@Model.CurrencySymbol @totalPaid.ToString("N0")</strong></div>
+                    </div>
+                </section>
+            }
+
             <section class="doc-section-grid compact">
                 <div class="doc-card">
                     <span>Payment</span>
@@ -48,18 +97,31 @@
                         <div><dt>Payment Reference</dt><dd>@Model.PaymentReference</dd></div>
                         <div><dt>Payment Method</dt><dd>@Model.PaymentMethod.GetDisplayName()</dd></div>
                         <div><dt>Status</dt><dd>Paid</dd></div>
-                        <div><dt>Amount Paid</dt><dd>@Model.CurrencySymbol @Model.AmountPaid.ToString("N0")</dd></div>
+                        <div><dt>Amount Paid</dt><dd>@Model.CurrencySymbol @totalPaid.ToString("N0")</dd></div>
                     </dl>
                 </div>
                 <div class="doc-card">
                     <span>Customer & Booking</span>
                     <dl class="doc-mini-list">
                         <div><dt>Customer</dt><dd>@Model.CustomerName</dd></div>
-                        <div><dt>Booking Number</dt><dd>@Model.BookingNumber</dd></div>
-                        <div><dt>Court</dt><dd>@(booking?.Court?.Name ?? "GameHub Court")</dd></div>
-                        <div><dt>Sport</dt><dd>@(booking?.Sport?.Name ?? "GameHub Sport")</dd></div>
-                        <div><dt>Date</dt><dd>@(booking?.BookingDate.ToString("MMM dd, yyyy") ?? Model.ReceiptDate.ToString("MMM dd, yyyy"))</dd></div>
-                        <div><dt>Time</dt><dd>@(booking == null ? "Confirmed booking time" : $"{booking.StartTime:hh\\:mm tt} - {booking.EndTime:hh\\:mm tt}")</dd></div>
+                        <div><dt>@(isGrouped ? "Booking Group" : "Booking Number")</dt><dd>@(isGrouped ? group!.GroupNumber : Model.BookingNumber)</dd></div>
+                        @if (isGrouped)
+                        {
+                            <div><dt>Sessions</dt><dd>@groupSlots.Count slots · single payment</dd></div>
+                        }
+                        <div><dt>Court</dt><dd>@(firstSlot?.Court?.Name ?? "GameHub Court")</dd></div>
+                        <div><dt>Sport</dt><dd>@(firstSlot?.Sport?.Name ?? "GameHub Sport")</dd></div>
+                        @if (isGrouped)
+                        {
+                            <div><dt>Schedule</dt><dd>@(firstSlot!.BookingDate == lastSlot!.BookingDate
+                                ? firstSlot.BookingDate.ToString("MMM dd, yyyy")
+                                : $"{firstSlot.BookingDate:MMM dd} – {lastSlot.BookingDate:MMM dd, yyyy}")</dd></div>
+                        }
+                        else
+                        {
+                            <div><dt>Date</dt><dd>@(booking?.BookingDate.ToString("MMM dd, yyyy") ?? Model.ReceiptDate.ToString("MMM dd, yyyy"))</dd></div>
+                            <div><dt>Time</dt><dd>@(booking == null ? "Confirmed booking time" : $"{booking.StartTime:hh\\:mm tt} - {booking.EndTime:hh\\:mm tt}")</dd></div>
+                        }
                     </dl>
                 </div>
             </section>
@@ -72,7 +134,7 @@
                 </div>
                 <div class="receipt-amount">
                     <span>Total Paid</span>
-                    <strong>@Model.CurrencySymbol @Model.AmountPaid.ToString("N0")</strong>
+                    <strong>@Model.CurrencySymbol @totalPaid.ToString("N0")</strong>
                 </div>
             </section>
 

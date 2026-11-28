@@ -264,6 +264,15 @@ namespace GameHub.Controllers
 
             if (invoice == null) return RedirectToAction("NotFound", "Error");
 
+            await LoadGroupDocumentDataAsync(customerId, invoice.Booking);
+            if (ViewBag.BookingGroup is BookingGroup)
+            {
+                var slotIds = (ViewBag.GroupSlots as IReadOnlyList<Booking>)!.Select(x => x.Id).ToList();
+                ViewBag.GroupInvoices = await _dbContext.BookingInvoices.AsNoTracking()
+                    .Where(x => x.CustomerId == customerId && slotIds.Contains(x.BookingId))
+                    .ToListAsync();
+            }
+
             return View("Invoice", invoice);
         }
 
@@ -300,6 +309,14 @@ namespace GameHub.Controllers
                 .FirstOrDefaultAsync(x => x.BookingId == bookingId && x.CustomerId == customerId);
 
             if (receipt == null) return RedirectToAction("NotFound", "Error");
+
+            await LoadGroupDocumentDataAsync(customerId, receipt.Booking);
+            if (ViewBag.BookingGroup is BookingGroup)
+            {
+                ViewBag.GroupReceipts = await _dbContext.PaymentReceipts.AsNoTracking()
+                    .Where(x => x.PaymentTransactionId == receipt.PaymentTransactionId)
+                    .ToListAsync();
+            }
 
             return View("Receipt", receipt);
         }
@@ -340,6 +357,32 @@ namespace GameHub.Controllers
 
         private async Task<SystemSettings> GetSettingsAsync() =>
             await _dbContext.SystemSettings.AsNoTracking().FirstOrDefaultAsync() ?? new SystemSettings();
+
+        /// <summary>
+        /// A multi-slot checkout is billed and paid as one unit under a booking group, while every
+        /// slot keeps its own invoice/receipt row. Customer documents therefore have to present the
+        /// whole group; this exposes the group and its slots when the booking belongs to one.
+        /// </summary>
+        private async Task LoadGroupDocumentDataAsync(int customerId, Booking? booking)
+        {
+            if (booking?.BookingGroupId is not int groupId) return;
+
+            var group = await _dbContext.BookingGroups.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == groupId && x.CustomerId == customerId);
+            if (group == null) return;
+
+            var slots = await _dbContext.Bookings.AsNoTracking()
+                .Include(x => x.Court)
+                .Include(x => x.Sport)
+                .Where(x => x.BookingGroupId == groupId)
+                .OrderBy(x => x.BookingDate)
+                .ThenBy(x => x.StartTime)
+                .ToListAsync();
+            if (slots.Count < 2) return;
+
+            ViewBag.BookingGroup = group;
+            ViewBag.GroupSlots = slots;
+        }
 
         private async Task LoadGroupDisplayDataAsync(IReadOnlyCollection<Booking> bookings)
         {
