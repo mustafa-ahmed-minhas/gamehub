@@ -7,6 +7,14 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Machine-specific settings (for example a local SQL Server instance) belong in
+// appsettings.{Environment}.Local.json, which is git-ignored. Environment variables
+// are added again afterwards so they keep precedence over the local file.
+builder.Configuration
+    .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.Local.json", optional: true, reloadOnChange: false)
+    .AddEnvironmentVariables()
+    .AddCommandLine(args);
+
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 
@@ -83,6 +91,19 @@ builder.Services.AddScoped<IPerformanceNumberService, PerformanceNumberService>(
 builder.Services.AddScoped<ITerminationNumberService, TerminationNumberService>();
 
 var app = builder.Build();
+
+// Log the resolved target (never credentials) so it is unambiguous which SQL Server
+// instance and database this process is using. Every machine has its own database
+// unless they share a server; a reset only affects the printed target.
+using (var scope = app.Services.CreateScope())
+{
+    var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    var connection = dbContext.Database.GetDbConnection();
+    app.Logger.LogInformation(
+        "GameHub database target: server '{DataSource}', database '{Database}'.",
+        connection.DataSource,
+        connection.Database);
+}
 
 if (!app.Environment.IsDevelopment())
 {

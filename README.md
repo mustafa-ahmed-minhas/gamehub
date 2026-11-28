@@ -43,10 +43,31 @@ operational lifecycle of a sports arena:
 4. Internet access — NuGet restore, the local `dotnet-ef` tool restore, and CDN assets
    (Bootstrap, Chart.js, FullCalendar, Google Fonts) are fetched at runtime
 
-> The default connection string is
-> `Server=(localdb)\MSSQLLocalDB;Database=GameHubFYPDb;Trusted_Connection=True;...`
-> To use a different database, override it without editing any tracked file:
-> `set ConnectionStrings__DefaultConnection=<your connection string>`
+### Database connection
+
+The tracked `appsettings.json` points at SQL Server Express LocalDB:
+
+```
+Server=(localdb)\MSSQLLocalDB;Database=GameHubFYPDb;Trusted_Connection=True;...
+```
+
+Override it **without editing any tracked file**, in increasing order of precedence:
+
+1. `appsettings.json`
+2. `appsettings.{Environment}.json`
+3. `appsettings.{Environment}.Local.json` (git-ignored; not copied to build or publish output)
+4. Environment variables, e.g. `ConnectionStrings__DefaultConnection=<your connection string>`
+5. Command-line arguments
+
+At startup the application logs the resolved target without credentials:
+
+```
+GameHub database target: server '(localdb)\MSSQLLocalDB', database 'GameHubFYPDb'.
+```
+
+Always check this line: a different machine (or a different user profile) normally means a
+**different SQL Server instance and therefore a different database**. Resetting data on one
+instance does not change any other instance.
 
 ## Setup
 
@@ -68,6 +89,37 @@ Apply the EF Core migrations to create/update the `GameHubFYPDb` database:
 dotnet ef database update
 ```
 
+Migrations resolve the same connection string as the application (including the local
+override and environment variables). They create or update the **schema only**; they do
+not seed demo data. The repository does not ship a database file, so master data
+(sports, facilities, courts, pricing, schedules, membership plans, settings) must already
+exist in the target database, for example by restoring the delivered backup.
+
+## Reset Transactional Data
+
+To permanently clear CRM, Sales, Operations and HR transactional records and reseed their
+identity columns while keeping master data, system settings and users/roles:
+
+1. Stop the application.
+2. Take a backup of the target database.
+3. Confirm the target printed by the script matches the startup log line above.
+4. Run the script **against that database**:
+
+```bash
+sqlcmd -S "<server>" -d "<database>" -E -C -b -i scripts/reset-transactional-data.sql
+```
+
+For the default LocalDB setup:
+
+```bash
+sqlcmd -S "(localdb)\MSSQLLocalDB" -d GameHubFYPDb -E -C -b -i scripts/reset-transactional-data.sql
+```
+
+The script is idempotent, prints the target server/database, preserves master and
+administration data, and ends with a verification result set. Run it separately on every
+SQL Server instance that hosts a copy of the application database; it cannot reach other
+machines' LocalDB instances.
+
 ## Run
 
 ```bash
@@ -82,23 +134,25 @@ On first run you may need to trust the local HTTPS development certificate:
 dotnet dev-certs https --trust
 ```
 
-### Development environment requirement
+### Development environment
 
-**`ASPNETCORE_ENVIRONMENT` must be `Development`.** The demo data seeder
-(`Data/DatabaseSeeder.cs`) only executes when the environment is `Development`
-(see `Program.cs`). Running with `ASPNETCORE_ENVIRONMENT=Production` leaves the
-database without users, and the application cannot be logged into.
+The `Properties/launchSettings.json` profiles (`http` and `https`) set
+`ASPNETCORE_ENVIRONMENT=Development`. On startup the application only ensures the
+built-in administrator exists (`Data/AdminAccountInitializer.cs`); it does not seed
+demo data. The historical demo seeder (`Data/DatabaseSeeder.cs`) remains in the
+repository for reference but is not invoked by `Program.cs`.
 
-The `Properties/launchSettings.json` profiles (`http` and `https`) both set this
-value, so `dotnet run` with either launch profile is already correct.
-
-## Default Demo Login
+## Default Admin Login
 
 | Role | Email | Password |
 |---|---|---|
-| Super Admin | `admin@gamehub.pk` | `Admin@123` |
+| Admin | `admin@gamehub.com` | `Admin@123` |
 
-> Change this password immediately before any real deployment.
+On a brand-new database created only by migrations, the administrator is created by
+`AdminAccountInitializer` with the password `GameHub@123`; change it after the first
+sign-in.
+
+> Change the default password immediately before any real deployment.
 
 ---
 

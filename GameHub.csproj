@@ -29,4 +29,10 @@
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.21" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Machine-local overrides stay in the working tree only; never copy them
+         into build or publish output where they could travel to another machine. -->
+    <Content Update="appsettings.*.Local.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
 </Project>
