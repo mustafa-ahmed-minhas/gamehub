@@ -39,9 +39,7 @@ namespace GameHub.Models.ViewModels
         public int? Id { get; set; }
         [Required] public int InvoiceId { get; set; }
         [Required] public DateOnly PaymentDate { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow);
-        [Range(typeof(decimal), "0.01", "999999999")] public decimal Amount { get; set; }
-        [Required] public InvoicePaymentMethod PaymentMethod { get; set; }
-        [MaxLength(120)] public string? ReferenceNumber { get; set; }
+        public List<PaymentSplitViewModel> Splits { get; set; } = new();
         [MaxLength(1500)] public string? Notes { get; set; }
         public byte[]? RowVersion { get; set; }
         public string? InvoiceNumber { get; set; }
@@ -49,7 +47,15 @@ namespace GameHub.Models.ViewModels
         public decimal OutstandingAmount { get; set; }
         public decimal InvoiceTotal { get; set; }
         public string CurrencySymbol { get; set; } = "Rs";
+        public string InvoiceAmountsJson { get; set; } = "{}";
         public IReadOnlyList<SelectListItem> InvoiceOptions { get; set; } = Array.Empty<SelectListItem>();
+    }
+
+    public class PaymentSplitViewModel
+    {
+        public InvoicePaymentMethod Method { get; set; } = InvoicePaymentMethod.Cash;
+        public decimal Amount { get; set; }
+        [MaxLength(120)] public string? ReferenceNumber { get; set; }
     }
 
     public class PaymentDetailsViewModel

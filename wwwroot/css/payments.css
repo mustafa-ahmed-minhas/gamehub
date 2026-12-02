@@ -13,4 +13,66 @@
    ========================================================================== */
 
 /* The currency prefixed amount input is defined once in sales-orders.css and
-   is shared by the payment form. Nothing module specific is required yet. */
+   is shared by the payment form. */
+
+/* Split payment rows: the full outstanding balance can be split across Cash,
+   Credit Card and Debit Card lines on the Record Payment form. The parent
+   .customer-form-card is a two column grid, so every split control spans it. */
+.payment-split-head,
+.payment-split-rows,
+.payment-split-actions,
+.payment-split-summary,
+.payment-split-status,
+.payment-split-validation { grid-column: 1 / -1; }
+.payment-split-head { margin-top: .5rem; }
+.payment-split-title { font-weight: 700; }
+.payment-split-hint { margin: .25rem 0 0; color: var(--admin-muted, #7c7468); font-size: .85rem; }
+.payment-split-rows { display: grid; gap: .75rem; margin-top: .75rem; }
+.payment-split-row {
+    display: grid;
+    grid-template-columns: minmax(150px, .9fr) minmax(160px, 1fr) minmax(170px, 1.1fr) auto;
+    gap: .75rem;
+    align-items: end;
+    padding: .85rem 1rem;
+    border: 1px dashed var(--admin-border, rgba(27, 24, 18, .15));
+    border-radius: 14px;
+    background: rgba(255, 255, 255, .55);
+}
+.payment-split-row label { margin: 0; }
+.payment-split-remove {
+    align-self: end;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    border: 1px solid var(--admin-border, rgba(27, 24, 18, .15));
+    border-radius: 999px;
+    background: transparent;
+    color: var(--admin-muted, #7c7468);
+    cursor: pointer;
+}
+.payment-split-remove:hover { color: #b42318; border-color: rgba(180, 35, 24, .4); }
+.payment-single-split .payment-split-remove { display: none; }
+.payment-split-actions { margin-top: .85rem; }
+.payment-split-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem 2rem;
+    margin-top: 1rem;
+    padding-top: .9rem;
+    border-top: 1px solid var(--admin-border, rgba(27, 24, 18, .09));
+}
+.payment-split-summary span { display: block; font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; color: var(--admin-muted, #7c7468); }
+.payment-split-status { margin: .6rem 0 0; font-weight: 600; }
+.payment-split-status.is-pending { color: #b54708; }
+.payment-split-status.is-complete { color: #067647; }
+.payment-split-validation { color: #b42318; }
+.payment-split-validation:empty { display: none; }
+@media (max-width: 900px) {
+    .payment-split-row { grid-template-columns: 1fr 1fr; }
+    .payment-split-remove { justify-self: start; }
+}
+@media (max-width: 560px) {
+    .payment-split-row { grid-template-columns: 1fr; }
+}

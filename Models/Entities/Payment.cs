@@ -29,5 +29,6 @@ namespace GameHub.Models.Entities
         public User ReceivedByUser { get; set; } = null!;
         public User CreatedByUser { get; set; } = null!;
         public ICollection<PaymentAllocation> Allocations { get; set; } = new List<PaymentAllocation>();
+        public ICollection<PaymentSplit> Splits { get; set; } = new List<PaymentSplit>();
     }
 }

@@ -10,7 +10,8 @@ namespace GameHub.Models.Enums
         [Display(Name = "Bank Transfer")] BankTransfer,
         [Display(Name = "Online Payment")] OnlinePayment,
         Cheque,
-        Other
+        Other,
+        [Display(Name = "Split Payment")] SplitPayment
     }
 
     public enum PaymentRecordStatus

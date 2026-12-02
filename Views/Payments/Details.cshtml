@@ -11,6 +11,7 @@
     var paymentShare = payment.Invoice.GrandTotal > 0 ? Math.Clamp((int)Math.Round(payment.Amount / payment.Invoice.GrandTotal * 100), 0, 100) : 0;
     var documentCompleteness = Math.Clamp((int)Math.Round(new[] { payment.Amount > 0, !string.IsNullOrWhiteSpace(payment.ReferenceNumber), !string.IsNullOrWhiteSpace(payment.PaymentMethod.ToString()), !string.IsNullOrWhiteSpace(payment.Notes) }
         .Count(x => x) / 4.0 * 100), 0, 100);
+    var splitCount = payment.Splits.Count;
 
     string TextOrFallback(string? value) => string.IsNullOrWhiteSpace(value) ? "Not provided" : value;
     string MethodIcon(InvoicePaymentMethod method) => method switch
@@ -61,7 +62,17 @@
                 <strong class="membership-code">@payment.Invoice.InvoiceNumber</strong>
                 <div class="customer-profile-badges">
                     <span class="membership-status-badge active"><i></i>@payment.Status.GetDisplayName()</span>
-                    <span class="membership-status-badge @StatusBadgeHelper.Modifier(payment.PaymentMethod switch { InvoicePaymentMethod.BankTransfer => "confirmed", InvoicePaymentMethod.Cheque => "pending", _ => "active" })"><i class="bi @MethodIcon(payment.PaymentMethod)"></i>@payment.PaymentMethod.GetDisplayName()</span>
+                    @if (payment.Splits.Any())
+                    {
+                        foreach (var split in payment.Splits.OrderBy(x => x.DisplayOrder))
+                        {
+                            <span class="membership-status-badge @StatusBadgeHelper.Modifier(split.Method switch { InvoicePaymentMethod.BankTransfer => "confirmed", InvoicePaymentMethod.Cheque => "pending", _ => "active" })"><i class="bi @MethodIcon(split.Method)"></i>@split.Method.GetDisplayName()</span>
+                        }
+                    }
+                    else
+                    {
+                        <span class="membership-status-badge @StatusBadgeHelper.Modifier(payment.PaymentMethod switch { InvoicePaymentMethod.BankTransfer => "confirmed", InvoicePaymentMethod.Cheque => "pending", _ => "active" })"><i class="bi @MethodIcon(payment.PaymentMethod)"></i>@payment.PaymentMethod.GetDisplayName()</span>
+                    }
                     @if (outstanding > 0)
                     {
                         <span class="membership-status-badge frozen"><i></i>Balance Remaining</span>
@@ -135,11 +146,39 @@
                 </div>
             </article>
 
+            @if (payment.Splits.Any())
+            {
+                <article class="customer-info-card admin-reveal">
+                    <header><i class="bi bi-diagram-2"></i><div><h2>Payment Methods</h2><p>How this payment was split across methods.</p></div></header>
+                    <div class="sales-cycle-lines">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Method</th>
+                                    <th scope="col">Amount</th>
+                                    <th scope="col">Reference</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var split in payment.Splits.OrderBy(x => x.DisplayOrder))
+                                {
+                                    <tr>
+                                        <td><i class="bi @MethodIcon(split.Method)"></i> @split.Method.GetDisplayName()</td>
+                                        <td>@payment.CurrencySymbol @split.Amount.ToString("N2")</td>
+                                        <td>@TextOrFallback(split.ReferenceNumber)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </article>
+            }
+
             <article class="customer-info-card admin-reveal">
                 <header><i class="bi bi-card-checklist"></i><div><h2>Transaction Record</h2><p>Payment capture details.</p></div></header>
                 <dl class="customer-meta-grid">
-                    <div><dt>Payment Method</dt><dd>@payment.PaymentMethod.GetDisplayName()</dd></div>
-                    <div><dt>Reference</dt><dd>@TextOrFallback(payment.ReferenceNumber)</dd></div>
+                    <div><dt>Payment Method</dt><dd>@(splitCount > 1 ? $"Split payment ({splitCount} methods)" : payment.PaymentMethod.GetDisplayName())</dd></div>
+                    <div><dt>Reference</dt><dd>@(splitCount > 1 ? "See payment methods" : TextOrFallback(payment.ReferenceNumber))</dd></div>
                     <div><dt>Received By</dt><dd>@payment.ReceivedByUser.FullName</dd></div>
                     <div><dt>Currency</dt><dd>@payment.Currency @payment.CurrencySymbol</dd></div>
                     <div><dt>Recorded</dt><dd>@payment.CreatedAt.ToString("dd MMM yyyy, hh:mm tt")</dd></div>

@@ -42,6 +42,7 @@ namespace GameHub.Data
         public DbSet<SalesInvoiceItem> SalesInvoiceItems => Set<SalesInvoiceItem>();
         public DbSet<Payment> Payments => Set<Payment>();
         public DbSet<PaymentAllocation> PaymentAllocations => Set<PaymentAllocation>();
+        public DbSet<PaymentSplit> PaymentSplits => Set<PaymentSplit>();
         public DbSet<PaymentRefund> PaymentRefunds => Set<PaymentRefund>();
         public DbSet<DocumentApproval> DocumentApprovals => Set<DocumentApproval>();
         public DbSet<DocumentRevision> DocumentRevisions => Set<DocumentRevision>();
@@ -600,6 +601,15 @@ namespace GameHub.Data
                 entity.HasOne(payment => payment.Customer).WithMany().HasForeignKey(payment => payment.CustomerId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(payment => payment.ReceivedByUser).WithMany().HasForeignKey(payment => payment.ReceivedByUserId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(payment => payment.CreatedByUser).WithMany().HasForeignKey(payment => payment.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<PaymentSplit>(entity =>
+            {
+                entity.HasIndex(split => new { split.PaymentId, split.DisplayOrder });
+                entity.Property(split => split.Method).HasConversion<string>().HasMaxLength(30);
+                entity.Property(split => split.Amount).HasPrecision(12, 2);
+                entity.Property(split => split.ReferenceNumber).HasMaxLength(120);
+                entity.HasOne(split => split.Payment).WithMany(payment => payment.Splits).HasForeignKey(split => split.PaymentId).OnDelete(DeleteBehavior.Cascade);
             });
 
             modelBuilder.Entity<PaymentAllocation>(entity =>

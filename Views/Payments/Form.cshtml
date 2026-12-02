@@ -5,16 +5,21 @@
     ViewData["Title"] = "Record Payment";
     Layout = "_AdminLayout";
 
-    var completenessChecks = new (string Label, bool Complete)[]
+    var methodOptions = new[] { InvoicePaymentMethod.Cash, InvoicePaymentMethod.CreditCard, InvoicePaymentMethod.DebitCard };
+    var splits = Model.Splits;
+    var received = Math.Round(splits.Sum(x => x.Amount), 2);
+    var remainingAfter = Math.Max(0, Model.OutstandingAmount - received);
+    var methodsText = string.Join(" + ", splits.Where(x => x.Amount > 0).Select(x => x.Method.GetDisplayName()).Distinct());
+    if (string.IsNullOrWhiteSpace(methodsText)) methodsText = "—";
+
+    var completenessChecks = new (string Key, string Label, bool Complete)[]
     {
-        ("Invoice selected", Model.InvoiceId > 0),
-        ("Payment date set", Model.PaymentDate != default),
-        ("Amount entered", Model.Amount > 0),
-        ("Method selected", Enum.IsDefined(Model.PaymentMethod)),
-        ("Reference captured", !string.IsNullOrWhiteSpace(Model.ReferenceNumber))
+        ("invoice", "Invoice selected", Model.InvoiceId > 0),
+        ("full", "Full balance covered", Model.InvoiceId > 0 && received > 0 && received == Model.OutstandingAmount),
+        ("refs", "Card references captured", splits.Where(x => x.Amount > 0 && (x.Method is InvoicePaymentMethod.CreditCard or InvoicePaymentMethod.DebitCard)).All(x => !string.IsNullOrWhiteSpace(x.ReferenceNumber)))
     };
     var completeness = Math.Clamp((int)Math.Round(completenessChecks.Count(x => x.Complete) / (double)completenessChecks.Length * 100), 0, 100);
-    var remainingAfter = Model.InvoiceId > 0 ? Model.OutstandingAmount - Model.Amount : 0;
+    var isFullyAllocated = Model.InvoiceId > 0 && received > 0 && received == Model.OutstandingAmount;
 }
 
 <section class="users-page customer-form-page sales-cycle-page">
@@ -22,15 +27,14 @@
         <div>
             <span class="admin-label">Finance Workspace</span>
             <h1>Record Payment</h1>
-            <p>Apply a full or partial payment to an issued invoice and update its customer balance.</p>
+            <p>Record the full outstanding balance of an issued invoice, paid with cash, credit card or debit card — or split across methods.</p>
         </div>
         <a class="admin-secondary-button" asp-action="Index"><i class="bi bi-arrow-left"></i> Back to Payments</a>
     </header>
 
-    <form class="customer-form-grid" asp-action="Create" method="post" data-sales-form data-payment-form>
+    <form class="customer-form-grid" asp-action="Create" method="post" data-sales-form data-payment-form data-invoice-outstanding="@Model.OutstandingAmount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)" data-currency-symbol="@Model.CurrencySymbol">
         @Html.AntiForgeryToken()
-        <input asp-for="Id" type="hidden" />
-        <input asp-for="RowVersion" type="hidden" />
+        <script type="application/json" id="paymentInvoiceData">@Html.Raw(Model.InvoiceAmountsJson)</script>
 
         <div class="customer-form-main">
             <div asp-validation-summary="ModelOnly" class="text-danger"></div>
@@ -44,42 +48,102 @@
                         <option value="">Select an invoice</option>
                     </select>
                     <small>Only active issued invoices with an outstanding balance are available.</small>
-                    <small asp-validation-for="InvoiceId"></small>
+                    <span asp-validation-for="InvoiceId"></span>
                 </label>
             </section>
 
-            <section class="customer-form-card">
+            <section class="customer-form-card payment-split-card">
                 <h2><i class="bi bi-cash-coin"></i> Payment Information</h2>
-                <label><span>Payment Date *</span><input asp-for="PaymentDate" type="date" /><small asp-validation-for="PaymentDate"></small></label>
-                <label><span>Amount Received *</span>
-                    <div class="payment-amount-input">
-                        <span>@Model.CurrencySymbol</span>
-                        <input asp-for="Amount" type="number" min="0.01" step="0.01" placeholder="0.00" />
+                <label><span>Payment Date *</span><input asp-for="PaymentDate" type="date" /><span asp-validation-for="PaymentDate"></span></label>
+
+                <div class="payment-split-head">
+                    <div>
+                        <span class="payment-split-title">Payment Methods *</span>
+                        <p class="payment-split-hint">Full payment only. Use Cash, Credit Card or Debit Card, and add a line to split the balance across methods.</p>
                     </div>
-                    <small asp-validation-for="Amount"></small>
-                </label>
-                <label><span>Payment Method *</span><select asp-for="PaymentMethod" asp-items="Html.GetEnumSelectList<InvoicePaymentMethod>()"></select><small asp-validation-for="PaymentMethod"></small></label>
-                <label><span>Reference Number</span><input asp-for="ReferenceNumber" placeholder="Bank, card or receipt reference" /><small>Required for card, bank transfer and online payments.</small><small asp-validation-for="ReferenceNumber"></small></label>
-                <label class="wide"><span>Notes</span><textarea asp-for="Notes" rows="4" placeholder="Add a short note for the payment record..."></textarea><small asp-validation-for="Notes"></small></label>
+                </div>
+
+                <div class="payment-split-rows" data-payment-splits>
+                    @for (var index = 0; index < splits.Count; index++)
+                    {
+                        var split = splits[index];
+                        <div class="payment-split-row" data-split-row>
+                            <label class="payment-split-method"><span>Method</span>
+                                <select name="Splits[@index].Method" data-split-method>
+                                    @foreach (var option in methodOptions)
+                                    {
+                                        <option value="@option" selected="@(split.Method == option)">@option.GetDisplayName()</option>
+                                    }
+                                </select>
+                            </label>
+                            <label class="payment-split-amount"><span>Amount</span>
+                                <div class="payment-amount-input">
+                                    <span data-split-symbol>@Model.CurrencySymbol</span>
+                                    <input name="Splits[@index].Amount" type="number" min="0" step="0.01" placeholder="0.00" value="@(split.Amount > 0 ? split.Amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : string.Empty)" data-split-amount />
+                                </div>
+                            </label>
+                            <label class="payment-split-reference"><span>Reference</span>
+                                <input name="Splits[@index].ReferenceNumber" value="@split.ReferenceNumber" maxlength="120" placeholder="Card or receipt reference" data-split-reference />
+                            </label>
+                            <button class="payment-split-remove" type="button" data-split-remove aria-label="Remove payment method" title="Remove payment method"><i class="bi bi-x-lg"></i></button>
+                        </div>
+                    }
+                </div>
+                <template data-split-template>
+                    <div class="payment-split-row" data-split-row>
+                        <label class="payment-split-method"><span>Method</span>
+                            <select name="Splits[0].Method" data-split-method>
+                                @foreach (var option in methodOptions)
+                                {
+                                    <option value="@option">@option.GetDisplayName()</option>
+                                }
+                            </select>
+                        </label>
+                        <label class="payment-split-amount"><span>Amount</span>
+                            <div class="payment-amount-input">
+                                <span data-split-symbol>@Model.CurrencySymbol</span>
+                                <input name="Splits[0].Amount" type="number" min="0" step="0.01" placeholder="0.00" data-split-amount />
+                            </div>
+                        </label>
+                        <label class="payment-split-reference"><span>Reference</span>
+                            <input name="Splits[0].ReferenceNumber" maxlength="120" placeholder="Card or receipt reference" data-split-reference />
+                        </label>
+                        <button class="payment-split-remove" type="button" data-split-remove aria-label="Remove payment method" title="Remove payment method"><i class="bi bi-x-lg"></i></button>
+                    </div>
+                </template>
+
+                <div class="payment-split-actions">
+                    <button class="admin-secondary-button" type="button" data-split-add><i class="bi bi-plus-lg"></i> Add another method</button>
+                </div>
+                <div class="payment-split-summary">
+                    <div><span>Invoice outstanding</span><strong data-split-outstanding>@Model.CurrencySymbol @Model.OutstandingAmount.ToString("N2")</strong></div>
+                    <div><span>Allocated across methods</span><strong data-split-allocated>@Model.CurrencySymbol @received.ToString("N2")</strong></div>
+                </div>
+                <p class="payment-split-status @(isFullyAllocated ? "is-complete" : "is-pending")" data-split-status>
+                    @(Model.InvoiceId == 0 ? "Choose an invoice to load its outstanding balance." : isFullyAllocated ? "Full balance allocated — ready to record." : $"Outstanding balance {Model.CurrencySymbol} {Model.OutstandingAmount:N2}. Partial payments are not allowed; allocate the full amount.")
+                </p>
+                <span asp-validation-for="Splits" class="payment-split-validation"></span>
+
+                <label class="wide"><span>Notes</span><textarea asp-for="Notes" rows="4" placeholder="Add a short note for the payment record..."></textarea><span asp-validation-for="Notes"></span></label>
             </section>
         </div>
 
         <aside class="customer-preview-card sales-cycle-live-summary">
             <span class="admin-label">Live Payment Summary</span>
-            <h2>@(Model.InvoiceNumber ?? "Choose an invoice")</h2>
-            <p>@(Model.CustomerName ?? "Invoice details will appear here.")</p>
+            <h2 data-summary-invoice>@(Model.InvoiceNumber ?? "Choose an invoice")</h2>
+            <p data-summary-customer>@(Model.CustomerName ?? "Invoice details will appear here.")</p>
             <dl>
-                <div><dt>Payment Date</dt><dd>@Model.PaymentDate.ToString("MMM dd, yyyy")</dd></div>
-                <div><dt>Method</dt><dd>@Model.PaymentMethod.GetDisplayName()</dd></div>
-                <div><dt>Invoice Total</dt><dd>@Model.CurrencySymbol @Model.InvoiceTotal.ToString("N2")</dd></div>
-                <div><dt>Outstanding</dt><dd>@Model.CurrencySymbol @Model.OutstandingAmount.ToString("N2")</dd></div>
-                <div><dt>Amount Received</dt><dd>@Model.CurrencySymbol @Model.Amount.ToString("N2")</dd></div>
-                <div><dt>Balance After</dt><dd>@Model.CurrencySymbol @remainingAfter.ToString("N2")</dd></div>
+                <div><dt>Payment Date</dt><dd data-summary-date>@Model.PaymentDate.ToString("MMM dd, yyyy")</dd></div>
+                <div><dt>Methods</dt><dd data-summary-methods>@methodsText</dd></div>
+                <div><dt>Invoice Total</dt><dd data-summary-total>@Model.CurrencySymbol @Model.InvoiceTotal.ToString("N2")</dd></div>
+                <div><dt>Outstanding</dt><dd data-summary-outstanding>@Model.CurrencySymbol @Model.OutstandingAmount.ToString("N2")</dd></div>
+                <div><dt>Amount Received</dt><dd data-summary-received>@Model.CurrencySymbol @received.ToString("N2")</dd></div>
+                <div><dt>Balance After</dt><dd data-summary-balance>@Model.CurrencySymbol @remainingAfter.ToString("N2")</dd></div>
             </dl>
             <div class="sales-cycle-completeness">
                 @foreach (var check in completenessChecks)
                 {
-                    <span class="@(check.Complete ? "complete" : "")">@check.Label</span>
+                    <span data-check="@check.Key" class="@(check.Complete ? "complete" : "")">@check.Label</span>
                 }
             </div>
             <div class="customer-completeness">

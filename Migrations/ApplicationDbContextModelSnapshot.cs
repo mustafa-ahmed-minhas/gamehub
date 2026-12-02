@@ -3366,6 +3366,43 @@ namespace GameHub.Migrations
                     b.ToTable("PaymentRefunds");
                 });
 
+            modelBuilder.Entity("GameHub.Models.Entities.PaymentSplit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int>("PaymentId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReferenceNumber")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaymentId", "DisplayOrder");
+
+                    b.ToTable("PaymentSplits");
+                });
+
             modelBuilder.Entity("GameHub.Models.Entities.PaymentTransaction", b =>
                 {
                     b.Property<int>("Id")
@@ -5909,6 +5946,17 @@ namespace GameHub.Migrations
                     b.Navigation("ProcessedByUser");
                 });
 
+            modelBuilder.Entity("GameHub.Models.Entities.PaymentSplit", b =>
+                {
+                    b.HasOne("GameHub.Models.Entities.Payment", "Payment")
+                        .WithMany("Splits")
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Payment");
+                });
+
             modelBuilder.Entity("GameHub.Models.Entities.PaymentTransaction", b =>
                 {
                     b.HasOne("GameHub.Models.Entities.Customer", "Customer")
@@ -6329,6 +6377,8 @@ namespace GameHub.Migrations
             modelBuilder.Entity("GameHub.Models.Entities.Payment", b =>
                 {
                     b.Navigation("Allocations");
+
+                    b.Navigation("Splits");
                 });
 
             modelBuilder.Entity("GameHub.Models.Entities.PaymentTransaction", b =>
