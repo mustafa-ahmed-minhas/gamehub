@@ -493,3 +493,40 @@
         width: 100%;
     }
 }
+
+/* Sales order Next Action panel: exactly one workflow step per status,
+   each button followed by a short explanation of what it does. */
+.sales-order-action {
+    display: grid;
+    gap: .5rem;
+    margin-top: .9rem;
+}
+
+.sales-order-action form {
+    display: grid;
+    gap: .5rem;
+    margin: 0;
+}
+
+.sales-order-action form input {
+    min-height: 2.6rem;
+    padding: 0 .7rem;
+    background: #fff;
+    border: 1px solid var(--admin-border);
+    border-radius: .85rem;
+    font-weight: 850;
+    outline: 0;
+}
+
+.sales-order-action form .admin-action-button,
+.sales-order-action form .admin-secondary-button {
+    width: 100%;
+}
+
+.sales-order-action-hint {
+    margin: 0;
+    color: var(--admin-muted);
+    font-size: .76rem;
+    font-weight: 800;
+    line-height: 1.45;
+}

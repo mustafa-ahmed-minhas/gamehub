@@ -127,6 +127,7 @@ namespace GameHub.Models.ViewModels
         public SalesOrder SalesOrder { get; set; } = null!;
         public bool CanEdit { get; set; }
         public bool CanManageLifecycle { get; set; }
+        public bool CanApprove { get; set; }
         public bool CanCancel { get; set; }
         public bool IsReadOnly { get; set; }
         public IReadOnlyList<DocumentApproval> ApprovalHistory { get; set; } = Array.Empty<DocumentApproval>();

@@ -296,6 +296,7 @@ namespace GameHub.Controllers
                 SalesOrder = order,
                 CanEdit = CanEditDraft() && order.IsEditable,
                 CanManageLifecycle = CanManageLifecycle(),
+                CanApprove = CanApprove(),
                 CanCancel = CanCancelOrder() && order.Status is SalesOrderStatus.Draft or SalesOrderStatus.Confirmed,
                 IsReadOnly = IsReadOnly(),
                 ApprovalHistory = await _dbContext.DocumentApprovals.AsNoTracking().Include(x => x.ActionByUser).Where(x => x.DocumentType == DocumentType.SalesOrder && x.DocumentId == id).OrderBy(x => x.ActionAt).ToListAsync(),
@@ -786,7 +787,13 @@ namespace GameHub.Controllers
 
         private async Task SaveRevisionAsync(DocumentType type, int documentId, string number, int revision, object document, string reason)
         {
-            _dbContext.DocumentRevisions.Add(new DocumentRevision { DocumentType = type, DocumentId = documentId, DocumentNumber = number, RevisionNumber = revision, SnapshotJson = System.Text.Json.JsonSerializer.Serialize(document), RevisionReason = reason.Trim(), CreatedByUserId = CurrentUserId(), CreatedAt = DateTime.UtcNow });
+            // The tracked entity graph contains bidirectional navigations
+            // (order <-> items), so cycles must be ignored when snapshotting.
+            var snapshot = System.Text.Json.JsonSerializer.Serialize(document, new System.Text.Json.JsonSerializerOptions
+            {
+                ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles
+            });
+            _dbContext.DocumentRevisions.Add(new DocumentRevision { DocumentType = type, DocumentId = documentId, DocumentNumber = number, RevisionNumber = revision, SnapshotJson = snapshot, RevisionReason = reason.Trim(), CreatedByUserId = CurrentUserId(), CreatedAt = DateTime.UtcNow });
             await Task.CompletedTask;
         }
 

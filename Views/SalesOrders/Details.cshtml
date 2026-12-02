@@ -224,73 +224,101 @@
             {
                 <article class="customer-side-card admin-reveal">
                     <header><i class="bi bi-lightning-charge"></i><h2>Next Action</h2></header>
-                    @if (order.IsEditable)
+                    @if (order.Status is SalesOrderStatus.Draft or SalesOrderStatus.RevisedDraft)
                     {
-                        <p>Submit this order for internal review.</p>
-                        <form asp-action="SubmitForApproval" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <button class="admin-action-button" type="submit"><i class="bi bi-send-check"></i> Submit for Approval</button>
-                        </form>
+                        <div class="sales-order-action">
+                            <form asp-action="SubmitForApproval" asp-route-id="@order.Id" method="post">
+                                @Html.AntiForgeryToken()
+                                <button class="admin-action-button" type="submit"><i class="bi bi-send-check"></i> Submit for Approval</button>
+                            </form>
+                            <p class="sales-order-action-hint">Locks this draft and sends it to an administrator for review.</p>
+                        </div>
                     }
-                    @if (order.Status == SalesOrderStatus.Rejected)
+                    else if (order.Status == SalesOrderStatus.Rejected)
                     {
-                        <p>Record a revision summary and resubmit this order.</p>
-                        <form asp-action="Resubmit" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <input name="revisionReason" placeholder="Revision summary" required />
-                            <button class="admin-action-button" type="submit"><i class="bi bi-arrow-repeat"></i> Resubmit</button>
-                        </form>
+                        <div class="sales-order-action">
+                            <form asp-action="Resubmit" asp-route-id="@order.Id" method="post">
+                                @Html.AntiForgeryToken()
+                                <input name="revisionReason" placeholder="Revision summary" required />
+                                <button class="admin-action-button" type="submit"><i class="bi bi-arrow-repeat"></i> Resubmit</button>
+                            </form>
+                            <p class="sales-order-action-hint">Archives this revision and resubmits the order for approval.</p>
+                        </div>
                     }
-                    @if (order.Status == SalesOrderStatus.SubmittedForApproval)
+                    else if (order.Status == SalesOrderStatus.SubmittedForApproval)
                     {
-                        <p>Approve or reject this order after review.</p>
-                        <form asp-action="Approve" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <button class="admin-action-button" type="submit"><i class="bi bi-check2-circle"></i> Approve</button>
-                        </form>
-                        <form asp-action="Reject" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <input name="rejectionReason" placeholder="Rejection reason" required />
-                            <button class="admin-secondary-button is-danger" type="submit"><i class="bi bi-x-circle"></i> Reject</button>
-                        </form>
+                        @if (Model.CanApprove)
+                        {
+                            <div class="sales-order-action">
+                                <form asp-action="Approve" asp-route-id="@order.Id" method="post">
+                                    @Html.AntiForgeryToken()
+                                    <button class="admin-action-button" type="submit"><i class="bi bi-check2-circle"></i> Approve</button>
+                                </form>
+                                <p class="sales-order-action-hint">Approves the order so it can be confirmed.</p>
+                            </div>
+                            <div class="sales-order-action">
+                                <form asp-action="Reject" asp-route-id="@order.Id" method="post">
+                                    @Html.AntiForgeryToken()
+                                    <input name="rejectionReason" placeholder="Rejection reason" required />
+                                    <button class="admin-secondary-button is-danger" type="submit"><i class="bi bi-x-circle"></i> Reject</button>
+                                </form>
+                                <p class="sales-order-action-hint">Returns the order for revision with your reason.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <p class="customer-empty-copy">This order is waiting for an administrator to approve or reject it.</p>
+                        }
                     }
-                    @if (order.Status == SalesOrderStatus.Approved)
+                    else if (order.Status == SalesOrderStatus.Approved)
                     {
-                        <p>Confirm the order to begin delivery tracking.</p>
-                        <form asp-action="Confirm" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <button class="admin-action-button" type="submit"><i class="bi bi-check2-circle"></i> Confirm Order</button>
-                        </form>
+                        <div class="sales-order-action">
+                            <form asp-action="Confirm" asp-route-id="@order.Id" method="post">
+                                @Html.AntiForgeryToken()
+                                <button class="admin-action-button" type="submit"><i class="bi bi-check2-circle"></i> Confirm Order</button>
+                            </form>
+                            <p class="sales-order-action-hint">Moves the approved order into confirmed delivery.</p>
+                        </div>
                     }
-                    @if (order.Status == SalesOrderStatus.Confirmed)
+                    else if (order.Status == SalesOrderStatus.Confirmed)
                     {
-                        <p>Start delivery progress, or move straight to invoice readiness.</p>
-                        <form asp-action="StartProgress" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <button class="admin-action-button" type="submit"><i class="bi bi-play-circle"></i> Start Progress</button>
-                        </form>
-                        <form asp-action="MarkReadyForInvoice" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <button class="admin-secondary-button" type="submit"><i class="bi bi-receipt"></i> Ready for Invoice</button>
-                        </form>
+                        <div class="sales-order-action">
+                            <form asp-action="StartProgress" asp-route-id="@order.Id" method="post">
+                                @Html.AntiForgeryToken()
+                                <button class="admin-action-button" type="submit"><i class="bi bi-play-circle"></i> Start Progress</button>
+                            </form>
+                            <p class="sales-order-action-hint">Starts delivery tracking for this confirmed order.</p>
+                        </div>
                     }
-                    @if (order.Status == SalesOrderStatus.InProgress)
+                    else if (order.Status == SalesOrderStatus.InProgress)
                     {
-                        <p>Service is in progress. Mark fulfilled when delivery is complete.</p>
-                        <form asp-action="MarkFulfilled" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <button class="admin-action-button" type="submit"><i class="bi bi-check-all"></i> Mark Fulfilled</button>
-                        </form>
+                        <div class="sales-order-action">
+                            <form asp-action="MarkFulfilled" asp-route-id="@order.Id" method="post">
+                                @Html.AntiForgeryToken()
+                                <button class="admin-action-button" type="submit"><i class="bi bi-check-all"></i> Mark Fulfilled</button>
+                            </form>
+                            <p class="sales-order-action-hint">Flags delivery as complete so the order can be invoiced.</p>
+                        </div>
                     }
-                    @if (order.Status == SalesOrderStatus.Fulfilled)
+                    else if (order.Status == SalesOrderStatus.Fulfilled)
                     {
-                        <p>Delivery is complete. Move the order to invoice readiness.</p>
-                        <form asp-action="MarkReadyForInvoice" asp-route-id="@order.Id" method="post">
-                            @Html.AntiForgeryToken()
-                            <button class="admin-action-button" type="submit"><i class="bi bi-receipt"></i> Ready for Invoice</button>
-                        </form>
+                        <div class="sales-order-action">
+                            <form asp-action="MarkReadyForInvoice" asp-route-id="@order.Id" method="post">
+                                @Html.AntiForgeryToken()
+                                <button class="admin-action-button" type="submit"><i class="bi bi-receipt"></i> Ready for Invoice</button>
+                            </form>
+                            <p class="sales-order-action-hint">Unlocks invoice creation for this fulfilled order.</p>
+                        </div>
                     }
-                    @if (order.Status is not (SalesOrderStatus.Draft or SalesOrderStatus.RevisedDraft or SalesOrderStatus.Rejected or SalesOrderStatus.SubmittedForApproval or SalesOrderStatus.Approved or SalesOrderStatus.Confirmed or SalesOrderStatus.InProgress or SalesOrderStatus.Fulfilled))
+                    else if (order.Status == SalesOrderStatus.ReadyForInvoice)
+                    {
+                        <p class="customer-empty-copy">No lifecycle action remains. Create the invoice from the Invoice panel.</p>
+                    }
+                    else if (order.Status == SalesOrderStatus.Closed)
+                    {
+                        <p class="customer-empty-copy">This order is closed. No further action is required.</p>
+                    }
+                    else
                     {
                         <p class="customer-empty-copy">No further order action is available at this stage.</p>
                     }
