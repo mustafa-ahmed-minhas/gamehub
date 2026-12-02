@@ -123,7 +123,7 @@ namespace GameHub.Controllers
             if (!CanCreateOrder()) return RedirectToAction("NotFound", "Error");
             
             var eligibleQuotations = await _dbContext.SalesQuotations
-                .Where(x => x.Status == SalesQuotationStatus.Confirmed 
+                .Where(x => (x.Status == SalesQuotationStatus.Confirmed || x.Status == SalesQuotationStatus.AcceptedByCustomer)
                     && !x.SalesOrderCreated
                     && x.IsActive)
                 .Include(x => x.Customer)
@@ -192,6 +192,15 @@ namespace GameHub.Controllers
                 IsActive = true
             };
             ApplyTotals(model, order);
+            if (quotation?.ManualDiscountAmount > 0)
+            {
+                // Preserve the quotation's accepted amounts even though the sales order
+                // model has no separate header-level manual discount field.
+                order.Subtotal = quotation.Subtotal;
+                order.DiscountTotal = quotation.DiscountTotal;
+                order.TaxTotal = quotation.TaxTotal;
+                order.GrandTotal = quotation.GrandTotal;
+            }
             MapItems(model, order);
             _dbContext.SalesOrders.Add(order);
             await _dbContext.SaveChangesAsync();
@@ -260,6 +269,13 @@ namespace GameHub.Controllers
                 order.IsLocked = true;
             }
             ApplyTotals(model, order);
+            if (order.SalesQuotation?.ManualDiscountAmount > 0)
+            {
+                order.Subtotal = order.SalesQuotation.Subtotal;
+                order.DiscountTotal = order.SalesQuotation.DiscountTotal;
+                order.TaxTotal = order.SalesQuotation.TaxTotal;
+                order.GrandTotal = order.SalesQuotation.GrandTotal;
+            }
             _dbContext.SalesOrderItems.RemoveRange(order.Items);
             order.Items.Clear();
             MapItems(model, order);
@@ -334,6 +350,7 @@ namespace GameHub.Controllers
             {
                 quotation.SalesOrderCreated = false;
                 quotation.SalesOrderId = null;
+                quotation.Status = quotation.AcceptedAt.HasValue ? SalesQuotationStatus.AcceptedByCustomer : SalesQuotationStatus.Confirmed;
                 quotation.UpdatedAt = DateTime.UtcNow;
                 quotation.UpdatedByUserId = CurrentUserId();
             }
@@ -459,16 +476,34 @@ namespace GameHub.Controllers
                 .Include(x => x.Items)
                 .FirstOrDefaultAsync(x => x.Id == quotationId);
             if (quotation == null || !quotation.IsActive) return (false, "Quotation was not found.", null);
-            if (quotation.Status != SalesQuotationStatus.Confirmed) return (false, "Only confirmed quotations can be converted into sales orders.", quotation);
-            if (!quotation.Items.Any()) return (false, "Quotation must contain at least one line item.", quotation);
-            if (quotation.Customer == null || !quotation.Customer.IsActive) return (false, "Customer is inactive or missing.", quotation);
-            var exists = await _dbContext.SalesOrders.AnyAsync(x => x.SalesQuotationId == quotationId && x.IsActive);
+            var exists = quotation.SalesOrderCreated || await _dbContext.SalesOrders.AnyAsync(x => x.SalesQuotationId == quotationId && x.IsActive);
             if (exists) return (false, "This quotation already has an active sales order.", quotation);
+            if (quotation.Status is not (SalesQuotationStatus.Confirmed or SalesQuotationStatus.AcceptedByCustomer)) return (false, "Only confirmed or customer-accepted quotations can be converted into sales orders.", quotation);
+            if (!quotation.Items.Any()) return (false, "Quotation must contain at least one line item.", quotation);
+            if (quotation.Customer == null || !quotation.Customer.IsActive) return (false, "Quotation has no active linked customer. Link a customer before creating a sales order.", quotation);
             return (true, string.Empty, quotation);
         }
 
         private async Task ValidateFormAsync(SalesOrderFormViewModel model)
         {
+            var isQuotationOrder = model.SalesQuotationId.HasValue;
+            if (isQuotationOrder)
+            {
+                // Customer and catalog selections are inherited from the quotation and locked on
+                // the form, so only line-level integrity needs re-checking here.
+                if (!model.Items.Any(x => !string.IsNullOrWhiteSpace(x.Description))) ModelState.AddModelError(string.Empty, "At least one sales order line is required.");
+                foreach (var item in model.Items.Where(x => !string.IsNullOrWhiteSpace(x.Description)))
+                {
+                    if (item.Quantity <= 0) ModelState.AddModelError(string.Empty, "Line quantity must be greater than zero.");
+                    if (item.UnitPrice < 0) ModelState.AddModelError(string.Empty, "Unit price cannot be negative.");
+                    if (item.DiscountPercentage is < 0 or > 100) ModelState.AddModelError(string.Empty, "Discount must be between 0 and 100.");
+                    if (item.TaxPercentage is < 0 or > 100) ModelState.AddModelError(string.Empty, "Tax must be between 0 and 100.");
+                    if (item.StartTime.HasValue && item.EndTime.HasValue && item.EndTime <= item.StartTime)
+                        ModelState.AddModelError(string.Empty, "Line end time must be after start time.");
+                }
+                return;
+            }
+
             var customer = await _dbContext.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == model.CustomerId);
             if (customer == null || !customer.IsActive || customer.IsBlacklisted) ModelState.AddModelError(nameof(model.CustomerId), "Select an active, non-blacklisted customer.");
             if (model.OpportunityId.HasValue && !await _dbContext.Opportunities.AsNoTracking().AnyAsync(x => x.Id == model.OpportunityId.Value && x.IsActive)) ModelState.AddModelError(nameof(model.OpportunityId), "Selected opportunity is not available.");
@@ -507,7 +542,7 @@ namespace GameHub.Controllers
                 Currency = quotation.Currency,
                 CurrencySymbol = quotation.CurrencySymbol,
                 QuotationLabel = $"{quotation.QuotationNumber} - {quotation.Subject ?? (quotation.Opportunity != null ? quotation.Opportunity.Name : string.Empty)}",
-                OpportunityLabel = quotation.Opportunity != null ? $"{quotation.QuotationNumber} - {quotation.Opportunity.OpportunityNumber} - {quotation.Opportunity.Name}" : quotation.QuotationNumber,
+                OpportunityLabel = quotation.Opportunity != null ? $"{quotation.QuotationNumber} - {quotation.Opportunity.OpportunityNumber} - {quotation.Opportunity.Name}" : "No linked opportunity",
                 CustomerLabel = $"{quotation.Customer!.CustomerCode} - {quotation.Customer.FullName}",
                 Items = quotation.Items.OrderBy(x => x.DisplayOrder).Select(x => new SalesOrderItemViewModel
                 {
@@ -527,6 +562,15 @@ namespace GameHub.Controllers
                 }).ToList()
             };
             Recalculate(model);
+            if (quotation.ManualDiscountAmount > 0)
+            {
+                // Sales order lines have no header-level discount, so carry the quotation's
+                // final amounts over to keep the converted order matching the accepted quote.
+                model.Subtotal = quotation.Subtotal;
+                model.DiscountTotal = quotation.DiscountTotal;
+                model.TaxTotal = quotation.TaxTotal;
+                model.GrandTotal = quotation.GrandTotal;
+            }
             return model;
         }
 

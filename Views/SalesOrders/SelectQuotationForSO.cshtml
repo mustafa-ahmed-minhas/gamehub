@@ -10,7 +10,7 @@
         <div>
             <span class="admin-label">Sales Management</span>
             <h1>Select Quotation for Sales Order</h1>
-            <p>Choose a confirmed quotation that has not yet been converted to a sales order.</p>
+            <p>Choose a confirmed or customer-accepted quotation that has not yet been converted to a sales order.</p>
         </div>
         <div class="arena-actions">
             <a class="admin-secondary-button" asp-controller="SalesOrders" asp-action="Index"><i class="bi bi-arrow-left-circle"></i> Back to Sales Orders</a>
@@ -24,8 +24,8 @@
                 <div class="arena-empty">
                     <i class="bi bi-file-e-text"></i>
                     <h2>No Eligible Quotations</h2>
-                    <p>There are no confirmed quotations available for conversion to a sales order.</p>
-                    <p class="muted">Quotations must be in <strong>Confirmed</strong> status and must not already have a sales order created.</p>
+                    <p>There are no confirmed or customer-accepted quotations available for conversion to a sales order.</p>
+                    <p class="muted">Quotations must be <strong>Confirmed</strong> (or accepted by the customer) and must not already have a sales order created.</p>
                     <a class="admin-action-button" asp-controller="SalesOrders" asp-action="Index"><i class="bi bi-clipboard"></i> View All Sales Orders</a>
                 </div>
             }

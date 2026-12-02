@@ -61,6 +61,6 @@ namespace GameHub.Models.Entities
         [NotMapped] public bool IsExpired => Status is SalesQuotationStatus.SubmittedForApproval or SalesQuotationStatus.Approved && ValidUntil < DateOnly.FromDateTime(DateTime.UtcNow);
         [NotMapped] public int RemainingValidityDays => ValidUntil.DayNumber - DateOnly.FromDateTime(DateTime.UtcNow).DayNumber;
         [NotMapped] public bool IsEditable => Status is SalesQuotationStatus.Draft or SalesQuotationStatus.Rejected or SalesQuotationStatus.RevisedDraft;
-        [NotMapped] public bool IsReadyForSalesOrder => Status == SalesQuotationStatus.AcceptedByCustomer && !SalesOrderCreated;
+        [NotMapped] public bool IsReadyForSalesOrder => (Status == SalesQuotationStatus.Confirmed || Status == SalesQuotationStatus.AcceptedByCustomer) && !SalesOrderCreated;
     }
 }

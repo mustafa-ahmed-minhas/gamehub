@@ -230,7 +230,7 @@
                                             </td>
                                             <td data-label="Status">
                                                 <span class="@item.Status.Badge()"><i></i>@item.Status.GetDisplayName()</span>
-                                                @if (item.Status == SalesQuotationStatus.Confirmed && !item.SalesOrderCreated)
+                                                @if ((item.Status == SalesQuotationStatus.Confirmed || item.Status == SalesQuotationStatus.AcceptedByCustomer) && !item.SalesOrderCreated)
                                                 {
                                                     <small class="membership-status-badge active"><i></i>Ready for Sales Order</small>
                                                 }
@@ -266,7 +266,7 @@
                                                                 {
                                                                     <a class="dropdown-item" asp-action="EditQuotation" asp-route-id="@item.Id"><i class="bi bi-pencil"></i> Edit</a>
                                                                 }
-                                                                @if (item.Status == SalesQuotationStatus.Confirmed && !item.SalesOrderCreated)
+                                                                @if ((item.Status == SalesQuotationStatus.Confirmed || item.Status == SalesQuotationStatus.AcceptedByCustomer) && !item.SalesOrderCreated)
                                                                 {
                                                                     <a class="dropdown-item" asp-controller="SalesOrders" asp-action="CreateFromQuotation" asp-route-quotationId="@item.Id"><i class="bi bi-clipboard2-plus"></i> Create Sales Order</a>
                                                                 }
