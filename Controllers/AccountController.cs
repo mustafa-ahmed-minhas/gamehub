@@ -101,14 +101,15 @@ namespace GameHub.Controllers
                     return SignupFailed(model);
                 }
 
-                customer.FirstName = model.FirstName;
-                customer.LastName = model.LastName;
+                // Keep the walk-in profile recorded by staff intact; only fill the
+                // details the profile is missing so existing data is not overwritten.
+                if (string.IsNullOrWhiteSpace(customer.FirstName)) customer.FirstName = model.FirstName;
+                if (string.IsNullOrWhiteSpace(customer.LastName)) customer.LastName = model.LastName;
                 customer.Email ??= model.Email;
                 customer.PrimaryPhone = customer.PrimaryPhone == normalizedPhone ? customer.PrimaryPhone : normalizedPhone;
-                customer.WhatsAppNumber = NormalizePhone(model.WhatsAppNumber);
+                if (string.IsNullOrWhiteSpace(customer.WhatsAppNumber)) customer.WhatsAppNumber = NormalizePhone(model.WhatsAppNumber);
                 customer.NationalIdNumber ??= model.NationalIdNumber;
                 customer.DateOfBirth ??= model.DateOfBirth;
-                customer.Gender = model.Gender!.Value;
             }
             else
             {
