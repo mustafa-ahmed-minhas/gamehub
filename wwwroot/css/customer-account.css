@@ -433,6 +433,39 @@ body.customer-site .btn-ghost-light.disabled {
     background: #fff3cd;
     color: #7b5a16;
     font-weight: 800;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.verification-banner__form {
+    margin: 0;
+    margin-left: auto;
+}
+
+.verification-banner__button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0.38rem 0.9rem;
+    border: 0;
+    border-radius: 999px;
+    background: #7b5a16;
+    color: #fff;
+    font-size: 0.82rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: background 0.18s ease;
+}
+
+.verification-banner__button:hover {
+    background: #634713;
+}
+
+.verification-banner--verified {
+    background: #e7f7ee;
+    color: #1c6b45;
 }
 
 .continue-checkout-panel {

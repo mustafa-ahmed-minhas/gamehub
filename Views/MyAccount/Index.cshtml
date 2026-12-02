@@ -24,7 +24,21 @@
                 <p class="portal-head__lead">@Model.CustomerCode &middot; @Model.MembershipStatus &middot; @Model.LoyaltyPoints loyalty points</p>
                 @if (!Model.EmailVerified)
                 {
-                    <div class="verification-banner"><i class="bi bi-envelope-exclamation"></i> Email verification required before future online checkout.</div>
+                    <div class="verification-banner">
+                        <span><i class="bi bi-envelope-exclamation"></i> Email verification required before future online checkout.</span>
+                        @if (!string.IsNullOrWhiteSpace(Model.Email))
+                        {
+                            <form asp-controller="Account" asp-action="ResendVerification" method="post" class="verification-banner__form">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="email" value="@Model.Email" />
+                                <button type="submit" class="verification-banner__button"><i class="bi bi-patch-check"></i> Verify Account</button>
+                            </form>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="verification-banner verification-banner--verified"><i class="bi bi-patch-check-fill"></i> Email verified</div>
                 }
             </div>
             <div class="portal-head__actions">

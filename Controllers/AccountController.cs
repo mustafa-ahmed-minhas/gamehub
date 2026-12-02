@@ -418,6 +418,7 @@ namespace GameHub.Controllers
         }
 
         [HttpPost]
+        [CustomerPrincipal]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> ResendVerification(string email)
         {
