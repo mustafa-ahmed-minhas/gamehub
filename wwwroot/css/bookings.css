@@ -340,6 +340,46 @@
     gap: .65rem;
 }
 
+/* Popup action buttons use the page's admin-action-button/admin-secondary-button
+   styles; only button-row layout needs adjusting here. */
+.booking-quick-actions .admin-action-button,
+.booking-quick-actions .admin-secondary-button {
+    justify-content: center;
+    white-space: nowrap;
+}
+
+.booking-quick-close {
+    cursor: pointer;
+    transition: transform .18s ease, background .18s ease, box-shadow .18s ease;
+}
+
+.booking-quick-close:hover {
+    background: #f7e6c8;
+    transform: translateY(-1px);
+    box-shadow: 0 10px 22px rgba(24, 18, 10, .08);
+}
+
+.booking-quick-close:active {
+    transform: translateY(0);
+}
+
+.booking-quick-close:focus-visible {
+    outline: 2px solid #c99645;
+    outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+    .booking-quick-actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .booking-quick-actions .admin-action-button,
+    .booking-quick-actions .admin-secondary-button {
+        width: 100%;
+    }
+}
+
 .booking-day-card {
     width: min(980px, 100%);
     min-width: 0;
