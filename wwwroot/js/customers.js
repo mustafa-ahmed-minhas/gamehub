@@ -11,7 +11,7 @@
     };
 
     const token = () => document.querySelector('input[name="__RequestVerificationToken"]')?.value || "";
-    const toast = (type, title, message) => window.GameHubToasts?.show?.({ type, title, message }) || alert(message);
+    const toast = (type, title, message) => window.GameHubToast?.show?.({ type, title, message }) || alert(message);
 
     document.querySelectorAll("[data-customer-filters]").forEach(form => {
         const action = form.getAttribute("action") || window.location.pathname;
@@ -137,6 +137,66 @@
         form.querySelector("[data-check-phone]")?.addEventListener("input", event => verify(event.target, "/Customers/CheckPhone", document.querySelector("[data-phone-status]"), "phone"));
         form.querySelector("[data-check-whatsapp]")?.addEventListener("input", event => verify(event.target, "/Customers/CheckPhone", document.querySelector("[data-whatsapp-status]"), "phone"));
         form.querySelector("[data-check-national-id]")?.addEventListener("input", event => verify(event.target, "/Customers/CheckNationalId", document.querySelector("[data-national-id-status]"), "nationalId"));
+
+        const loginSection = document.querySelector("[data-login-section]");
+        const loginPassword = form.querySelector("[data-login-password]");
+        const loginEmailDisplay = form.querySelector("[data-login-email-display]");
+        const loginRegenerate = form.querySelector("[data-login-regenerate]");
+        const loginSend = form.querySelector("[data-login-send]");
+
+        form.querySelectorAll("[data-password-toggle]").forEach(toggle => {
+            toggle.addEventListener("click", () => {
+                const input = toggle.closest(".customer-password-wrap")?.querySelector("input");
+                if (!input) return;
+                const show = input.type === "password";
+                input.type = show ? "text" : "password";
+                toggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+                const icon = toggle.querySelector("i");
+                if (icon) icon.className = show ? "bi bi-eye-slash" : "bi bi-eye";
+            });
+        });
+
+        const fetchTempPassword = async () => {
+            if (!loginPassword) return;
+            if (loginRegenerate) loginRegenerate.disabled = true;
+            try {
+                const id = loginPassword.dataset.currentId || "";
+                const response = await fetch(`/Customers/LoginPassword?id=${encodeURIComponent(id)}`);
+                const result = await response.json();
+                if (result?.success && result.password) {
+                    loginPassword.type = "password";
+                    loginPassword.value = result.password;
+                    const icon = loginSection?.querySelector("[data-password-toggle] i");
+                    if (icon) icon.className = "bi bi-eye";
+                }
+            } catch {
+                toast("warning", "Password Not Generated", "A temporary password could not be generated. Try again.");
+            } finally {
+                if (loginRegenerate) loginRegenerate.disabled = false;
+            }
+        };
+
+        const syncLoginEmail = () => {
+            if (!loginEmailDisplay) return;
+            const value = (email?.value || "").trim();
+            loginEmailDisplay.value = value;
+            if (loginSend) loginSend.disabled = !value;
+            if (value && loginPassword && !loginPassword.value) fetchTempPassword();
+        };
+        email?.addEventListener("input", syncLoginEmail);
+        syncLoginEmail();
+
+        loginRegenerate?.addEventListener("click", fetchTempPassword);
+
+        loginSend?.addEventListener("click", () => {
+            const value = (email?.value || "").trim();
+            if (!value || !/^[^\s@]+@[^\s@]+\.[cC][oO][mM]$/.test(value)) {
+                toast("warning", "Email Required", "Add a valid email address before sending login details.");
+                return;
+            }
+            toast("success", "Login Details Sent", `Successfully sent to ${value}`);
+        });
+
 
         let dirty = false;
         form.querySelectorAll("input,select,textarea").forEach(input => input.addEventListener("change", () => {

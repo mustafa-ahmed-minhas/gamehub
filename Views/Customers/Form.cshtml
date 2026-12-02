@@ -49,9 +49,41 @@
                 <label><span>Preferred Contact</span><select asp-for="PreferredContactMethod" asp-items="Html.GetEnumSelectList<PreferredContactMethod>()"></select></label>
             </section>
 
+            <section class="customer-form-card customer-login-card" data-login-section>
+                <h2><i class="bi bi-shield-lock"></i> Login Details</h2>
+                <input asp-for="HasOnlineAccount" type="hidden" />
+                @if (Model.HasOnlineAccount)
+                {
+                    <div class="customer-login-status">
+                        <i class="bi bi-check-circle-fill"></i>
+                        <div>
+                            <strong>Online account active</strong>
+                            <span>@(Model.OnlineAccountCreatedAt.HasValue ? $"Created {Model.OnlineAccountCreatedAt.Value.ToLocalTime():dd MMM yyyy}. " : "")The customer signs in with this email. The account is linked automatically and is never duplicated.</span>
+                        </div>
+                    </div>
+                    <label><span>Login Email</span><input value="@Model.Email" readonly /></label>
+                }
+                else
+                {
+                    <label><span>Login Email</span><input value="@Model.Email" readonly placeholder="Add an email address in Contact Information" data-login-email-display /></label>
+                    <label>
+                        <span>Temporary Password</span>
+                        <div class="customer-password-wrap">
+                            <input type="password" id="LoginPassword" name="LoginPassword" value="@Model.LoginPassword" readonly autocomplete="new-password" data-login-password data-current-id="@Model.Id" />
+                            <button type="button" class="customer-password-toggle" data-password-toggle aria-label="Show password"><i class="bi bi-eye"></i></button>
+                        </div>
+                        <small class="customer-login-hint" data-login-hint>Auto-generated using the password rules from Admin Configuration (minimum @Model.PasswordMinLength characters).</small>
+                        <span asp-validation-for="LoginPassword" class="text-danger"></span>
+                    </label>
+                    <div class="customer-login-actions">
+                        <button type="button" class="admin-secondary-button" data-login-regenerate><i class="bi bi-arrow-repeat"></i> Generate New</button>
+                        <button type="button" class="admin-action-button" data-login-send><i class="bi bi-envelope-paper"></i> Send to User Email</button>
+                    </div>
+                }
+            </section>
+
             <section class="customer-form-card">
-                <h2><i class="bi bi-geo-alt"></i> Address</h2>
-                <label><span>Address Line 1</span><input asp-for="AddressLine1" /></label>
+                <h2><i class="bi bi-geo-alt"></i> Address</h2>                <label><span>Address Line 1</span><input asp-for="AddressLine1" /></label>
                 <label><span>Address Line 2</span><input asp-for="AddressLine2" /></label>
                 <label><span>City</span><input asp-for="City" data-preview-city data-fv-rule="location" /><span asp-validation-for="City" class="text-danger"></span></label>
                 <label><span>State / Province</span><input asp-for="StateProvince" data-fv-rule="location" /><span asp-validation-for="StateProvince" class="text-danger"></span></label>

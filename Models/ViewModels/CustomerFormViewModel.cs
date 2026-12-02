@@ -10,6 +10,12 @@ namespace GameHub.Models.ViewModels
         public int? Id { get; set; }
         public string? CustomerCode { get; set; }
 
+        public string? LoginPassword { get; set; }
+        public bool HasOnlineAccount { get; set; }
+        public DateTime? OnlineAccountCreatedAt { get; set; }
+        public int PasswordMinLength { get; set; } = 8;
+        public bool RequireStrongPassword { get; set; } = true;
+
         [Required(ErrorMessage = "First name is required.")]
         [MaxLength(50, ErrorMessage = "First name cannot exceed 50 characters.")]
         [RegularExpression(@"^[A-Za-z\s'-]+$", ErrorMessage = "Use letters, spaces, hyphens, and apostrophes only.")]

@@ -1124,3 +1124,97 @@
 .customer-form-card label > span[data-valmsg-for]:empty {
     display: none;
 }
+
+/* ---- Login details (admin-provisioned customer accounts) ---- */
+.customer-login-card input[readonly] {
+    color: #5c564a;
+    background: #f7f3e7;
+}
+
+.customer-password-wrap {
+    position: relative;
+}
+
+.customer-password-wrap input {
+    padding-right: 2.6rem;
+    font-family: "SFMono-Regular", Consolas, monospace;
+    letter-spacing: 0.06em;
+}
+
+.customer-password-toggle {
+    position: absolute;
+    top: 50%;
+    right: 0.45rem;
+    display: grid;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    color: var(--admin-muted);
+    background: transparent;
+    border: 0;
+    border-radius: 50%;
+    transform: translateY(-50%);
+    transition: color 160ms ease, background 160ms ease;
+}
+
+.customer-password-toggle:hover {
+    color: var(--admin-gold);
+    background: rgba(214, 169, 80, 0.12);
+}
+
+.customer-login-card small.customer-login-hint {
+    color: var(--admin-muted);
+}
+
+.customer-login-actions {
+    display: flex;
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+
+.customer-login-card .customer-login-actions .admin-action-button {
+    min-width: 0;
+    padding: 0 0.9rem;
+    font-size: 0.82rem;
+}
+
+.customer-login-actions button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.customer-login-status {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: flex-start;
+    gap: 0.65rem;
+    padding: 0.85rem;
+    background: #f1f8f2;
+    border: 1px solid #cfe6d6;
+    border-radius: 0.95rem;
+}
+
+.customer-login-status i {
+    color: #187248;
+    font-size: 1.1rem;
+}
+
+.customer-login-status strong {
+    display: block;
+    font-size: 0.85rem;
+    font-weight: 900;
+}
+
+.customer-login-status span {
+    color: var(--admin-muted);
+    font-size: 0.78rem;
+    font-weight: 800;
+}
+
+@media (max-width: 575px) {
+    .customer-login-actions .admin-action-button,
+    .customer-login-actions .admin-secondary-button {
+        flex: 1 1 100%;
+    }
+}

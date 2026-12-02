@@ -159,7 +159,9 @@ namespace GameHub.Controllers
         public async Task<IActionResult> Create()
         {
             if (EnsureCanManage() is IActionResult blocked) return blocked;
-            return View("Form", await AddSportsAsync(new CustomerFormViewModel()));
+            var model = new CustomerFormViewModel();
+            await PrepareLoginDetailsAsync(model);
+            return View("Form", await AddSportsAsync(model));
         }
 
         [HttpPost, ValidateAntiForgeryToken]
@@ -179,6 +181,7 @@ namespace GameHub.Controllers
             customer.CustomerCode = await _customerCodeService.GenerateNextCodeAsync();
             customer.CreatedAt = DateTime.UtcNow;
             customer.OutstandingBalance = 0;
+            ApplyLoginAccount(model, customer);
 
             var imageResult = await SaveProfileImageAsync(model);
             if (!imageResult.Success)
@@ -220,7 +223,9 @@ namespace GameHub.Controllers
                 return NotFound();
             }
 
-            return View("Form", await AddSportsAsync(MapForm(customer)));
+            var model = MapForm(customer);
+            await PrepareLoginDetailsAsync(model);
+            return View("Form", await AddSportsAsync(model));
         }
 
         [HttpPost, ValidateAntiForgeryToken]
@@ -252,6 +257,7 @@ namespace GameHub.Controllers
             }
 
             MapToCustomer(model, customer, isCreate: false);
+            ApplyLoginAccount(model, customer);
             if (model.RemoveProfileImage)
             {
                 customer.ProfileImageUrl = null;
@@ -381,6 +387,116 @@ namespace GameHub.Controllers
             return Json(new { available = !exists, message = exists ? "National ID is already registered." : "National ID is available." });
         }
 
+        [HttpGet]
+        public async Task<IActionResult> LoginPassword(int? id)
+        {
+            if (EnsureCanManage() is IActionResult blocked) return blocked;
+            if (id.HasValue && await _dbContext.Customers.AnyAsync(x => x.Id == id.Value && x.HasOnlineAccount))
+            {
+                return Json(new { success = false, message = "This customer already has an online account." });
+            }
+
+            var settings = await _dbContext.SystemSettings.AsNoTracking().FirstOrDefaultAsync();
+            var minLength = Math.Max(settings?.PasswordMinLength ?? 8, 8);
+            var requireStrong = settings?.RequireStrongPassword != false;
+            var password = await GenerateUniqueTempPasswordAsync(minLength, requireStrong);
+            return Json(new { success = true, password, minLength, requireStrong });
+        }
+
+        private async Task PrepareLoginDetailsAsync(CustomerFormViewModel model)
+        {
+            var settings = await _dbContext.SystemSettings.AsNoTracking().FirstOrDefaultAsync();
+            ApplyLoginPolicy(model, settings);
+            if (!model.HasOnlineAccount)
+            {
+                model.LoginPassword = await GenerateUniqueTempPasswordAsync(model.PasswordMinLength, model.RequireStrongPassword);
+            }
+        }
+
+        private async Task PrepareLoginValidationAsync(CustomerFormViewModel model, int? id)
+        {
+            var settings = await _dbContext.SystemSettings.AsNoTracking().FirstOrDefaultAsync();
+            ApplyLoginPolicy(model, settings);
+
+            model.HasOnlineAccount = id.HasValue && await _dbContext.Customers
+                .AsNoTracking()
+                .Where(x => x.Id == id.Value)
+                .Select(x => x.HasOnlineAccount)
+                .FirstOrDefaultAsync();
+
+            if (model.HasOnlineAccount)
+            {
+                model.LoginPassword = null;
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(model.Email))
+            {
+                model.LoginPassword = null;
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(model.LoginPassword))
+            {
+                ModelState.AddModelError(nameof(model.LoginPassword), "Temporary password is required to create the customer login.");
+                return;
+            }
+
+            var policyError = PasswordGenerator.Validate(model.LoginPassword, model.PasswordMinLength, model.RequireStrongPassword);
+            if (policyError != null)
+            {
+                ModelState.AddModelError(nameof(model.LoginPassword), policyError);
+            }
+
+            if (await _dbContext.Customers.AnyAsync(x => x.HasOnlineAccount && x.Email == model.Email && (!id.HasValue || x.Id != id.Value)))
+            {
+                ModelState.AddModelError(nameof(model.LoginPassword), "An online account already exists for this email address.");
+            }
+        }
+
+        private static void ApplyLoginPolicy(CustomerFormViewModel model, SystemSettings? settings)
+        {
+            model.PasswordMinLength = Math.Max(settings?.PasswordMinLength ?? 8, 8);
+            model.RequireStrongPassword = settings?.RequireStrongPassword != false;
+        }
+
+        private static void ApplyLoginAccount(CustomerFormViewModel model, Customer customer)
+        {
+            if (customer.HasOnlineAccount || string.IsNullOrWhiteSpace(model.Email) || string.IsNullOrWhiteSpace(model.LoginPassword))
+            {
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            customer.PasswordHash = CustomerPasswordHelper.HashPassword(customer, model.LoginPassword);
+            customer.HasOnlineAccount = true;
+            customer.OnlineAccountCreatedAt = now;
+            customer.PasswordChangedAt = now;
+            customer.EmailVerified = false;
+            customer.FailedLoginAttempts = 0;
+            customer.LockoutEndAt = null;
+        }
+
+        private async Task<string> GenerateUniqueTempPasswordAsync(int minLength, bool requireStrong)
+        {
+            var existingHashes = await _dbContext.Customers.AsNoTracking()
+                .Where(x => x.HasOnlineAccount && x.PasswordHash != null)
+                .Select(x => x.PasswordHash!)
+                .ToListAsync();
+
+            var probe = new Customer();
+            for (var attempt = 0; attempt < 25; attempt++)
+            {
+                var candidate = PasswordGenerator.Generate(minLength, requireStrong);
+                if (existingHashes.All(hash => !CustomerPasswordHelper.VerifyPassword(probe, hash, candidate)))
+                {
+                    return candidate;
+                }
+            }
+
+            return PasswordGenerator.Generate(minLength, requireStrong);
+        }
+
         private async Task PrepareAndValidateAsync(CustomerFormViewModel model, int? id = null)
         {
             NormalizeForm(model);
@@ -440,6 +556,8 @@ namespace GameHub.Controllers
                 ModelState.AddModelError(nameof(model.NationalIdNumber), "National ID is already registered.");
                 ModelState.AddModelError(string.Empty, "National ID is already registered.");
             }
+
+            await PrepareLoginValidationAsync(model, id);
         }
 
         private void NormalizeForm(CustomerFormViewModel model)
@@ -568,7 +686,9 @@ namespace GameHub.Controllers
                 BlacklistReason = customer.BlacklistReason,
                 InternalNotes = customer.InternalNotes,
                 CustomerTags = customer.CustomerTags,
-                IsActive = customer.IsActive
+                IsActive = customer.IsActive,
+                HasOnlineAccount = customer.HasOnlineAccount,
+                OnlineAccountCreatedAt = customer.OnlineAccountCreatedAt
             };
         }
 
