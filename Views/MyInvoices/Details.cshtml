@@ -174,7 +174,8 @@
 
                 <section class="doc-card doc-table-card">
                     <span>Charges</span>
-                    <table class="doc-money-table">
+                    <div class="doc-table-scroll">
+                        <table class="doc-money-table">
                         <thead>
                             <tr>
                                 <th>Description</th>
@@ -241,7 +242,8 @@
                                 </tr>
                             }
                         </tbody>
-                    </table>
+                        </table>
+                    </div>
                     @if (!string.IsNullOrWhiteSpace(planDescription))
                     {
                         <p class="doc-note"><i class="bi bi-info-circle"></i> @planDescription</p>
@@ -351,6 +353,23 @@
             padding: clamp(12px, 1.5vh, 17px);
         }
 
+        /* my-bookings.css carries rules from its booking cards that clash with the
+           invoice document: a 900px max-width clips the table/summary cards, a
+           two-column dl breaks .doc-mini-list rows into alternating columns, and
+           the floated .no-print toolbar steals width from the flex hero. */
+        .accounting-document .doc-card {
+            max-width: none;
+        }
+
+        .accounting-document .doc-card dl.doc-mini-list {
+            grid-template-columns: minmax(0, 1fr);
+            gap: clamp(5px, .8vh, 8px);
+        }
+
+        .document-preview-page .no-print {
+            float: none;
+        }
+
         .accounting-document .doc-meta-grid,
         .accounting-document .doc-section-grid {
             gap: clamp(10px, 1.2vh, 14px);
@@ -418,6 +437,13 @@
         .doc-status {
             padding: 6px 11px;
             font-size: .7rem;
+        }
+
+        /* customer-documents.css forces every .doc-title-block span to block,
+           which turns the status pill into a full-width bar once the title
+           block is left-aligned on small screens. */
+        .doc-title-block .doc-status {
+            display: inline-flex;
         }
 
         .doc-hero-meta {
@@ -504,11 +530,26 @@
             margin-top: clamp(10px, 1.2vh, 14px);
         }
 
+        .doc-table-scroll {
+            margin-top: 8px;
+        }
+
+        .doc-table-scroll .doc-money-table {
+            margin-top: 0;
+        }
+
         .doc-money-table {
             width: 100%;
             margin-top: 8px;
             table-layout: fixed;
             border-radius: 14px;
+        }
+
+        /* The shared sheet forces nowrap on the whole table below 900px, which
+           spills long descriptions into the amount columns. Descriptions wrap;
+           numeric cells stay on one line. */
+        .accounting-document .doc-money-table {
+            white-space: normal;
         }
 
         .doc-money-table th,
@@ -536,8 +577,14 @@
             overflow-wrap: anywhere;
         }
 
+        .doc-money-table th:not(:first-child),
         .doc-money-table td:not(:first-child) {
             white-space: nowrap;
+        }
+
+        .accounting-document .doc-money-table tr.doc-total-row td {
+            background: #fff3d9;
+            border-top: 1px solid rgba(214, 166, 82, .35);
         }
 
         .doc-money-table td strong {
@@ -765,6 +812,16 @@
             }
         }
 
+        @@media print {
+            .doc-table-scroll {
+                overflow: visible !important;
+            }
+
+            .doc-table-scroll .doc-money-table {
+                min-width: 0 !important;
+            }
+        }
+
         @@media (max-width: 900px) {
             .doc-hero-top {
                 flex-direction: column;
@@ -783,13 +840,53 @@
             }
         }
 
+        /* 576-767px: Bootstrap caps the container at 540px, leaving ~474px of
+           card width. Slim the numeric tracks so all five columns fit. */
+        @@media (min-width: 576px) and (max-width: 767px) {
+            .accounting-document .doc-money-table th:first-child,
+            .accounting-document .doc-money-table td:first-child {
+                width: 38%;
+            }
+
+            .accounting-document .doc-money-table th,
+            .accounting-document .doc-money-table td {
+                padding: 8px 6px;
+            }
+
+            .accounting-document .doc-money-table th {
+                font-size: .6rem;
+                letter-spacing: .02em;
+            }
+
+            .accounting-document .doc-money-table td {
+                font-size: .74rem;
+            }
+
+            .accounting-document .doc-money-table td strong {
+                font-size: .8rem;
+            }
+
+            .accounting-document .doc-money-table td small {
+                font-size: .62rem;
+            }
+        }
+
+        /* Phones: keep the five columns intact and scroll sideways in the card. */
+        @@media (max-width: 575px) {
+            .doc-table-scroll {
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                padding-bottom: 2px;
+            }
+
+            .doc-table-scroll .doc-money-table {
+                min-width: 500px;
+            }
+        }
+
         @@media (max-width: 640px) {
             .document-preview-page {
                 padding: 16px 0 26px;
-            }
-
-            .doc-money-table {
-                white-space: nowrap;
             }
         }
 
