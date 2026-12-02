@@ -30,18 +30,23 @@
     });
 
     const calendarEl = document.getElementById('bookingCalendar');
-    if (calendarEl && window.FullCalendar) {
+    if (calendarEl) {
+        // FullCalendar is loaded from a CDN in the view's Scripts section, which the
+        // layout renders after this file, so initialise once the document is parsed.
+        const startCalendar = () => initCalendar(calendarEl);
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', startCalendar);
+        } else {
+            startCalendar();
+        }
+    }
+
+    function initCalendar(calendarEl) {
         const loading = document.querySelector('[data-calendar-loading]');
-        const currency = calendarEl.dataset.currency || 'Rs';
-        const events = JSON.parse(calendarEl.dataset.events || '[]').map(item => ({
-            id: item.Id || item.id,
-            title: item.Title || item.title,
-            start: item.Start || item.start,
-            end: item.End || item.end,
-            backgroundColor: item.Color || item.color,
-            borderColor: item.Color || item.color,
-            extendedProps: item
-        }));
+        if (!window.FullCalendar) {
+            if (loading) loading.innerHTML = '<span>Calendar could not be loaded. Refresh the page to try again.</span>';
+            return;
+        }
         const calendar = new FullCalendar.Calendar(calendarEl, {
             initialView: 'timeGridWeek',
             height: '100%',
@@ -49,7 +54,7 @@
             expandRows: true,
             nowIndicator: true,
             selectable: true,
-            dayMaxEvents: 3,
+            dayMaxEvents: false,
             businessHours: {
                 daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
                 startTime: '06:00',
@@ -57,7 +62,20 @@
             },
             headerToolbar: { left: 'prev,next today', center: 'title', right: 'dayGridMonth,timeGridWeek,timeGridDay,listWeek' },
             buttonText: { today: 'Today', month: 'Month', week: 'Week', day: 'Day', list: 'List' },
-            events,
+            events: (info, success, failure) => {
+                // Fetch the visible range from the database so navigating any week or
+                // month shows every booking instead of a fixed preloaded window.
+                fetch(`/Bookings/CalendarEvents?start=${encodeURIComponent(info.startStr)}&end=${encodeURIComponent(info.endStr)}`, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                    .then(response => {
+                        if (!response.ok) throw new Error(`Calendar events request failed (${response.status}).`);
+                        return response.json();
+                    })
+                    .then(data => success(data.events || data.Events || []))
+                    .catch(error => {
+                        console.error(error);
+                        failure(error);
+                    });
+            },
             loading: isLoading => {
                 if (loading) loading.classList.toggle('is-hidden', !isLoading);
             },
@@ -81,17 +99,77 @@
             },
             eventClick: info => {
                 info.jsEvent.preventDefault();
-                openQuickView(info.event, currency);
+                openQuickView(info.event, calendarEl.dataset.currency || 'Rs');
             },
-            datesSet: () => {
-                if (loading) loading.classList.add('is-hidden');
-            }
+            dateClick: info => openDayBookings(info.dateStr.slice(0, 10), info.date)
         });
         calendar.render();
-        loading?.classList.add('is-hidden');
         document.querySelector('[data-calendar-today]')?.addEventListener('click', () => calendar.today());
         document.querySelector('[data-calendar-refresh]')?.addEventListener('click', () => window.location.reload());
     }
+
+    const dayModal = document.querySelector('[data-booking-day-modal]');
+    let dayRequestToken = 0;
+
+    async function openDayBookings(date, dateValue) {
+        if (!dayModal) return;
+        const title = dayModal.querySelector('[data-day-title]');
+        const subtitle = dayModal.querySelector('[data-day-subtitle]');
+        const body = dayModal.querySelector('[data-day-body]');
+        const token = ++dayRequestToken;
+        title.textContent = formatDayHeading(date, dateValue);
+        subtitle.textContent = 'Loading bookings…';
+        body.innerHTML = '<tr><td colspan="7" class="booking-day-empty">Loading bookings…</td></tr>';
+        dayModal.hidden = false;
+        try {
+            const response = await fetch(`/Bookings/CalendarDay?date=${encodeURIComponent(date)}`, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+            if (!response.ok) throw new Error(`Day bookings request failed (${response.status}).`);
+            const data = await response.json();
+            if (token !== dayRequestToken || dayModal.hidden) return;
+            const bookings = data.bookings || data.Bookings || [];
+            subtitle.textContent = bookings.length === 1 ? '1 booking on this date' : `${bookings.length} bookings on this date`;
+            body.innerHTML = bookings.length === 0
+                ? '<tr><td colspan="7" class="booking-day-empty">No bookings on this date.</td></tr>'
+                : bookings.map(booking => renderDayBookingRow(booking, data.currency || data.Currency || 'Rs')).join('');
+        } catch (error) {
+            if (token !== dayRequestToken || dayModal.hidden) return;
+            console.error(error);
+            subtitle.textContent = 'Bookings could not be loaded.';
+            body.innerHTML = '<tr><td colspan="7" class="booking-day-empty">Bookings could not be loaded. Close the popup and try again.</td></tr>';
+        }
+    }
+
+    function renderDayBookingRow(booking, currencySymbol) {
+        const amount = (value) => `${escapeHtml(currencySymbol)} ${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const paid = amount(booking.paidAmount);
+        const total = Number(booking.totalAmount || 0);
+        return `
+            <tr>
+                <td><a class="booking-day-link" href="/Bookings/Details/${Number(booking.id)}">${escapeHtml(booking.bookingNumber || `BKG-${booking.id}`)}</a></td>
+                <td>${escapeHtml(booking.customer || '-')}</td>
+                <td>${escapeHtml(booking.court || '-')}${booking.sport ? `<small>${escapeHtml(booking.sport)}</small>` : ''}</td>
+                <td>${escapeHtml(booking.timeSlot || '-')}</td>
+                <td><span class="booking-day-badge ${statusClass(booking.paymentStatus)}">${escapeHtml(booking.paymentStatus || '-')}</span></td>
+                <td>${paid}${total > 0 ? `<small>of ${amount(total)}</small>` : ''}</td>
+                <td><span class="booking-day-badge ${statusClass(booking.status)}">${escapeHtml(booking.status || '-')}</span></td>
+            </tr>`;
+    }
+
+    function formatDayHeading(date, dateValue) {
+        const parsed = dateValue instanceof Date && !Number.isNaN(dateValue.getTime()) ? dateValue : new Date(`${date}T00:00:00`);
+        if (Number.isNaN(parsed.getTime())) return date;
+        return new Intl.DateTimeFormat(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).format(parsed);
+    }
+
+    function statusClass(value) {
+        return String(value || '').replace(/[^a-z0-9]+/gi, '').toLowerCase();
+    }
+
+    document.querySelectorAll('[data-booking-day-close]').forEach(button => {
+        button.addEventListener('click', () => {
+            if (dayModal) dayModal.hidden = true;
+        });
+    });
 
     function normalizeEventProps(props) {
         return {
@@ -101,6 +179,7 @@
             court: props.Court || props.court,
             sport: props.Sport || props.sport,
             amount: props.Amount ?? props.amount,
+            paidAmount: props.PaidAmount ?? props.paidAmount ?? 0,
             paymentStatus: props.PaymentStatus || props.paymentStatus || 'Open details'
         };
     }
@@ -128,6 +207,8 @@
         modal.querySelector('[data-quick-status]').textContent = props.status || '-';
         modal.querySelector('[data-quick-payment]').textContent = props.paymentStatus || 'Open details';
         modal.querySelector('[data-quick-amount]').textContent = `${currency} ${Number(props.amount || 0).toLocaleString()}`;
+        const paidTarget = modal.querySelector('[data-quick-paid]');
+        if (paidTarget) paidTarget.textContent = `${currency} ${Number(props.paidAmount || 0).toLocaleString()}`;
         modal.querySelector('[data-quick-details]').href = `/Bookings/Details/${event.id}`;
         modal.querySelector('[data-quick-edit]').href = `/Bookings/Edit/${event.id}`;
         modal.hidden = false;

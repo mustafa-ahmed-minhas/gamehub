@@ -9,7 +9,6 @@
     ViewData["PendingApprovals"] = Model.PendingApprovals;
     ViewData["PendingRefunds"] = Model.PendingRefunds;
     ViewData["CourtOccupancy"] = Model.CourtOccupancy.ToString("N0") + "%";
-    var eventsJson = System.Text.Json.JsonSerializer.Serialize(Model.CalendarEvents);
 }
 
 @section Styles {
@@ -155,7 +154,7 @@
         {
             <div class="booking-calendar-shell" data-calendar-shell style="height: 650px;">
                 <div class="booking-calendar-loading" data-calendar-loading><span class="spinner-border spinner-border-sm"></span> Loading calendar...</div>
-                <div id="bookingCalendar" data-events="@eventsJson" data-currency="@Model.CurrencySymbol" style="height: 100%;"></div>
+                <div id="bookingCalendar" data-currency="@Model.CurrencySymbol" style="height: 100%;"></div>
             </div>
         }
         else if (!Model.Bookings.Any())
@@ -294,12 +293,41 @@
                 <div><span>Booking Time</span><strong data-quick-time>-</strong></div>
                 <div><span>Status</span><strong data-quick-status>-</strong></div>
                 <div><span>Payment Status</span><strong data-quick-payment>Open details</strong></div>
+                <div><span>Paid Amount</span><strong data-quick-paid>-</strong></div>
                 <div><span>Total Amount</span><strong data-quick-amount>-</strong></div>
             </div>
             <div class="booking-quick-actions">
                 <a class="crm-premium-button" data-quick-details href="#"><i class="bi bi-eye"></i><span>View Details</span></a>
                 <a class="crm-premium-button secondary" data-quick-edit href="#"><i class="bi bi-pencil"></i><span>Edit Booking</span></a>
                 <button class="crm-premium-button secondary" type="button" data-booking-quick-close><i class="bi bi-x-circle"></i><span>Close</span></button>
+            </div>
+        </div>
+    </div>
+
+    <div class="booking-quick-modal booking-day-modal" data-booking-day-modal hidden>
+        <div class="booking-quick-card booking-day-card" role="dialog" aria-modal="true" aria-labelledby="bookingDayTitle">
+            <button type="button" class="booking-quick-close" data-booking-day-close aria-label="Close day bookings"><i class="bi bi-x-lg"></i></button>
+            <span class="admin-label">BOOKINGS ON DATE</span>
+            <h3 id="bookingDayTitle" data-day-title>-</h3>
+            <p class="booking-day-subtitle" data-day-subtitle>Loading bookings…</p>
+            <div class="booking-day-table-wrap">
+                <table class="booking-day-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Booking</th>
+                            <th scope="col">Customer</th>
+                            <th scope="col">Court</th>
+                            <th scope="col">Time Slot</th>
+                            <th scope="col">Payment Status</th>
+                            <th scope="col">Paid Amount</th>
+                            <th scope="col">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody data-day-body></tbody>
+                </table>
+            </div>
+            <div class="booking-quick-actions">
+                <button class="crm-premium-button secondary" type="button" data-booking-day-close><i class="bi bi-x-circle"></i><span>Close</span></button>
             </div>
         </div>
     </div>

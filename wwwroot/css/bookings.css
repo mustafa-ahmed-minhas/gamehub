@@ -264,6 +264,7 @@
     inset: 0;
     z-index: 2100;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: 1rem;
     background: rgba(12, 9, 5, .56);
@@ -337,6 +338,119 @@
     justify-content: flex-end;
     flex-wrap: wrap;
     gap: .65rem;
+}
+
+.booking-day-card {
+    width: min(980px, 100%);
+    min-width: 0;
+    max-height: calc(100vh - 2rem);
+    display: flex;
+    flex-direction: column;
+}
+
+.booking-day-subtitle {
+    margin: -.5rem 0 1rem;
+    color: #756d62;
+    font-weight: 700;
+}
+
+.booking-day-table-wrap {
+    overflow: auto;
+    border-radius: 18px;
+    border: 1px solid rgba(201,154,80,.18);
+    margin-bottom: 1rem;
+}
+
+.booking-day-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .86rem;
+    white-space: nowrap;
+}
+
+.booking-day-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #faf7f0;
+    color: #756d62;
+    text-align: left;
+    font-size: .7rem;
+    font-weight: 900;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    padding: .7rem .85rem;
+    border-bottom: 1px solid rgba(201,154,80,.2);
+}
+
+.booking-day-table td {
+    padding: .7rem .85rem;
+    border-bottom: 1px solid rgba(201,154,80,.1);
+    color: #17130e;
+    vertical-align: middle;
+}
+
+.booking-day-table td small {
+    display: block;
+    color: #8a8177;
+    font-size: .72rem;
+    font-weight: 700;
+}
+
+.booking-day-table tbody tr:hover {
+    background: rgba(250,247,240,.65);
+}
+
+.booking-day-link {
+    color: #986710;
+    font-weight: 900;
+    text-decoration: none;
+}
+
+.booking-day-link:hover {
+    text-decoration: underline;
+}
+
+.booking-day-badge {
+    display: inline-block;
+    padding: .22rem .55rem;
+    border-radius: 999px;
+    background: #f2ece1;
+    color: #5f584e;
+    font-size: .72rem;
+    font-weight: 900;
+    white-space: nowrap;
+}
+
+.booking-day-badge.paid,
+.booking-day-badge.completed,
+.booking-day-badge.confirmed {
+    color: #1f7a4d;
+    background: #e6f6ec;
+}
+
+.booking-day-badge.unpaid,
+.booking-day-badge.cancelled,
+.booking-day-badge.noshow,
+.booking-day-badge.overdue {
+    color: #9c2629;
+    background: #fff0ef;
+}
+
+.booking-day-badge.partiallypaid,
+.booking-day-badge.pending,
+.booking-day-badge.pendingapproval,
+.booking-day-badge.inprogress,
+.booking-day-badge.rescheduled {
+    color: #986710;
+    background: #fff0cc;
+}
+
+.booking-day-empty {
+    padding: 1.5rem;
+    text-align: center;
+    color: #8a8177;
+    font-weight: 700;
 }
 
 @media(max-width:980px) {

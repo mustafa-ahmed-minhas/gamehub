@@ -36,7 +36,6 @@ namespace GameHub.Models.ViewModels
         public bool CanOperate { get; set; }
         public string CurrencySymbol { get; set; } = "Rs";
         public IReadOnlyList<BookingListItemViewModel> Bookings { get; set; } = Array.Empty<BookingListItemViewModel>();
-        public IReadOnlyList<BookingCalendarEventViewModel> CalendarEvents { get; set; } = Array.Empty<BookingCalendarEventViewModel>();
         public List<SelectListItem> Sports { get; set; } = new();
         public List<SelectListItem> Facilities { get; set; } = new();
         public List<SelectListItem> Courts { get; set; } = new();

@@ -91,26 +91,6 @@ namespace GameHub.Controllers
             var bookingRows = await query.Skip((model.CurrentPage - 1) * model.PageSize).Take(model.PageSize).ToListAsync();
             model.Bookings = bookingRows.Select(MapListItem).ToList();
 
-            var calendarFrom = dateFrom ?? today.AddDays(-14);
-            var calendarTo = dateTo ?? today.AddDays(45);
-            var calendarRows = await _dbContext.Bookings.AsNoTracking()
-                .Include(x => x.Customer).Include(x => x.Court).Include(x => x.Facility).Include(x => x.Sport)
-                .Where(x => x.BookingDate >= calendarFrom && x.BookingDate <= calendarTo)
-                .ToListAsync();
-            model.CalendarEvents = calendarRows.Select(x => new BookingCalendarEventViewModel
-                {
-                    Id = x.Id,
-                    Title = x.Customer.FullName + " - " + x.Court.Name,
-                    Start = x.BookingDate.ToString("yyyy-MM-dd") + "T" + x.StartTime.ToString("HH:mm:ss"),
-                    End = x.BookingDate.ToString("yyyy-MM-dd") + "T" + x.EndTime.ToString("HH:mm:ss"),
-                    Status = x.Status.ToString(),
-                    Customer = x.Customer.FullName,
-                    Court = x.Court.Name,
-                    Sport = x.Sport.Name,
-                    Amount = x.TotalAmount,
-                    Color = x.Status == BookingStatus.Cancelled ? "#d45b5b" : x.Status == BookingStatus.Completed ? "#2f9b65" : (x.Status == BookingStatus.Pending || x.Status == BookingStatus.PendingApproval) ? "#d6a950" : "#1f1a13"
-                }).ToList();
-
             // Pre-compute values for simplified view
             var activeFilterKeys = new[] { "status", "paymentStatus", "source", "sportId", "facilityId", "courtId", "customerId", "dateFrom", "dateTo" };
             var queryValues = new Dictionary<string, string>();
@@ -204,6 +184,81 @@ namespace GameHub.Controllers
             model.CurrentQueryValues = queryValues;
 
             return View(model);
+        }
+
+        /// <summary>
+        /// Calendar feed for the requested visible range. FullCalendar calls this on every
+        /// navigation so any week or month the user opens is loaded live from the database
+        /// instead of a fixed preloaded window.
+        /// </summary>
+        [HttpGet]
+        [ModuleAuthorize(RolePermissions.Modules.Bookings)]
+        public async Task<IActionResult> CalendarEvents(DateTime? start, DateTime? end)
+        {
+            var from = DateOnly.FromDateTime((start ?? DateTime.Today.AddDays(-14)).Date);
+            var toExclusive = DateOnly.FromDateTime((end ?? DateTime.Today.AddDays(46)).Date);
+            if (toExclusive <= from) toExclusive = from.AddDays(1);
+
+            var rows = await _dbContext.Bookings.AsNoTracking()
+                .Include(x => x.Customer).Include(x => x.Court).Include(x => x.Sport)
+                .Where(x => x.IsActive && x.BookingDate >= from && x.BookingDate < toExclusive)
+                .OrderBy(x => x.BookingDate).ThenBy(x => x.StartTime)
+                .ToListAsync();
+
+            var events = rows.Select(x => new BookingCalendarEventViewModel
+            {
+                Id = x.Id,
+                BookingNumber = x.BookingNumber,
+                Title = x.Customer.FullName + " - " + x.Court.Name,
+                Start = x.BookingDate.ToString("yyyy-MM-dd") + "T" + x.StartTime.ToString("HH:mm:ss"),
+                End = x.BookingDate.ToString("yyyy-MM-dd") + "T" + x.EndTime.ToString("HH:mm:ss"),
+                Status = x.Status.GetDisplayName(),
+                Customer = x.Customer.FullName,
+                Court = x.Court.Name,
+                Sport = x.Sport.Name,
+                PaymentStatus = x.PaymentStatus.GetDisplayName(),
+                PaidAmount = x.PaidAmount,
+                Amount = x.TotalAmount,
+                Color = x.Status == BookingStatus.Cancelled ? "#d45b5b" : x.Status == BookingStatus.Completed ? "#2f9b65" : (x.Status == BookingStatus.Pending || x.Status == BookingStatus.PendingApproval) ? "#d6a950" : "#1f1a13"
+            }).ToList();
+
+            return Json(new { events });
+        }
+
+        /// <summary>
+        /// Every active booking recorded on one calendar date, used by the date-click
+        /// popup. The list is queried per click so the popup always matches the database.
+        /// </summary>
+        [HttpGet]
+        [ModuleAuthorize(RolePermissions.Modules.Bookings)]
+        public async Task<IActionResult> CalendarDay(DateOnly? date)
+        {
+            if (date == null) return BadRequest(new { message = "A date is required." });
+            var settings = await GetSettingsAsync();
+            var rows = await _dbContext.Bookings.AsNoTracking()
+                .Include(x => x.Customer).Include(x => x.Court).Include(x => x.Sport)
+                .Where(x => x.IsActive && x.BookingDate == date.Value)
+                .OrderBy(x => x.StartTime).ThenBy(x => x.BookingNumber)
+                .ToListAsync();
+
+            return Json(new
+            {
+                date = date.Value.ToString("yyyy-MM-dd"),
+                currency = settings.CurrencySymbol ?? "Rs",
+                bookings = rows.Select(x => new
+                {
+                    id = x.Id,
+                    bookingNumber = x.BookingNumber,
+                    customer = x.Customer.FullName,
+                    court = x.Court.Name,
+                    sport = x.Sport.Name,
+                    timeSlot = x.StartTime.ToString("hh:mm tt") + " - " + x.EndTime.ToString("hh:mm tt"),
+                    paymentStatus = x.PaymentStatus.GetDisplayName(),
+                    paidAmount = x.PaidAmount,
+                    totalAmount = x.TotalAmount,
+                    status = x.Status.GetDisplayName()
+                })
+            });
         }
 
         /// <summary>
