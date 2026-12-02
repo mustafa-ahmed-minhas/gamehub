@@ -245,22 +245,45 @@ namespace GameHub.Controllers
         public async Task<IActionResult> Invoice(int bookingId)
         {
             var customerId = CurrentCustomerId();
-            var owns = await _dbContext.Bookings.AsNoTracking().AnyAsync(x => x.Id == bookingId && x.CustomerId == customerId);
-            if (!owns) return RedirectToAction("NotFound", "Error");
+            var booking = await _dbContext.Bookings.AsNoTracking()
+                .Where(x => x.Id == bookingId && x.CustomerId == customerId)
+                .Select(x => new { x.Id, x.BookingGroupId })
+                .FirstOrDefaultAsync();
+            if (booking == null) return RedirectToAction("NotFound", "Error");
 
-            var existing = await _dbContext.BookingInvoices
+            // A booking group is invoiced as one commercial unit, so reuse an invoice from any
+            // slot in the group instead of creating another per-slot invoice.
+            var invoiceQuery = _dbContext.BookingInvoices
                 .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.BookingId == bookingId && x.CustomerId == customerId);
+                .Where(x => x.CustomerId == customerId);
+            if (booking.BookingGroupId is int groupId)
+            {
+                invoiceQuery = invoiceQuery.Where(x => _dbContext.Bookings
+                    .Any(slot => slot.Id == x.BookingId && slot.BookingGroupId == groupId));
+            }
+            else
+            {
+                invoiceQuery = invoiceQuery.Where(x => x.BookingId == bookingId);
+            }
+
+            var invoiceId = await invoiceQuery
+                .OrderBy(x => x.InvoiceDate)
+                .ThenBy(x => x.Id)
+                .Select(x => (int?)x.Id)
+                .FirstOrDefaultAsync();
 
             // Older bookings created before online payments existed still get a printable invoice on demand.
-            if (existing == null) await _invoiceService.EnsureBookingInvoiceAsync(bookingId);
+            if (invoiceId == null)
+            {
+                invoiceId = (await _invoiceService.EnsureBookingInvoiceAsync(bookingId)).Id;
+            }
 
             var invoice = await _dbContext.BookingInvoices
                 .AsNoTracking()
                 .Include(x => x.Booking).ThenInclude(x => x.Facility)
                 .Include(x => x.Booking).ThenInclude(x => x.CustomerMembership)
                 .Include(x => x.Customer)
-                .FirstOrDefaultAsync(x => x.BookingId == bookingId && x.CustomerId == customerId);
+                .FirstOrDefaultAsync(x => x.Id == invoiceId.Value && x.CustomerId == customerId);
 
             if (invoice == null) return RedirectToAction("NotFound", "Error");
 

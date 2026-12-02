@@ -5,6 +5,24 @@
     var isMembership = ViewBag.IsMembership is true;
     var bookingInvoice = Model as BookingInvoice;
     var membershipInvoice = Model as MembershipInvoice;
+    var bookingGroup = ViewBag.BookingGroup as BookingGroup;
+    var groupSlots = ViewBag.GroupSlots as IReadOnlyList<Booking> ?? Array.Empty<Booking>();
+    var groupInvoices = ViewBag.GroupInvoices as IReadOnlyList<BookingInvoice> ?? Array.Empty<BookingInvoice>();
+    var isGrouped = ViewBag.IsGrouped is true && bookingGroup != null && groupSlots.Count > 1;
+    BookingInvoice? SlotInvoice(int bookingId) => groupInvoices.FirstOrDefault(x => x.BookingId == bookingId);
+    var groupCourtNames = groupSlots.Select(x => x.Court?.Name).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).Distinct().ToList();
+    var groupSportNames = groupSlots.Select(x => x.Sport?.Name).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!).Distinct().ToList();
+    var courtSummary = isGrouped
+        ? (groupCourtNames.Count > 1 ? string.Join(", ", groupCourtNames) : groupCourtNames.FirstOrDefault() ?? bookingInvoice?.CourtName ?? "GameHub Court")
+        : bookingInvoice?.CourtName;
+    var sportSummary = isGrouped
+        ? (groupSportNames.Count > 1 ? string.Join(", ", groupSportNames) : groupSportNames.FirstOrDefault() ?? bookingInvoice?.SportName ?? "GameHub Sport")
+        : bookingInvoice?.SportName;
+    var groupSchedule = isGrouped
+        ? (groupSlots[0].BookingDate == groupSlots[^1].BookingDate
+            ? groupSlots[0].BookingDate.ToString("dddd, MMM dd yyyy")
+            : $"{groupSlots[0].BookingDate:dd MMM} – {groupSlots[^1].BookingDate:dddd, dd MMM yyyy}")
+        : string.Empty;
     var customer = (bookingInvoice?.Customer ?? membershipInvoice?.Customer);
     var arenaName = bookingInvoice?.ArenaName ?? membershipInvoice?.ArenaName ?? "GameHub Arena";
     var invoiceNumber = bookingInvoice?.InvoiceNumber ?? membershipInvoice?.InvoiceNumber ?? string.Empty;
@@ -23,7 +41,7 @@
     var customerAddress = string.Join(", ", new[] { customer?.AddressLine1, customer?.AddressLine2, customer?.City, customer?.Country }.Where(x => !string.IsNullOrWhiteSpace(x)));
     var membershipNumber = membershipInvoice?.MembershipNumber;
     var statusLabel = isPaid ? "Paid" : "Balance Due";
-    var referenceLabel = isMembership ? "Membership Number" : "Booking Number";
+    var referenceLabel = isMembership ? "Membership Number" : (isGrouped ? "Booking Group" : "Booking Number");
     var referenceNumber = bookingInvoice?.BookingNumber ?? membershipInvoice?.MembershipNumber ?? string.Empty;
     var currencyCode = bookingInvoice?.Currency ?? membershipInvoice?.Currency ?? string.Empty;
     var planDescription = membershipInvoice?.PlanDescription;
@@ -98,6 +116,10 @@
                         <dl class="doc-mini-list">
                             <div><dt>Invoice Type</dt><dd>@(isMembership ? "Membership" : "Court Booking")</dd></div>
                             <div><dt>@referenceLabel</dt><dd>@referenceNumber</dd></div>
+                            @if (isGrouped)
+                            {
+                                <div><dt>Sessions</dt><dd>@groupSlots.Count slots · single invoice</dd></div>
+                            }
                             <div><dt>Payment Status</dt><dd>@statusLabel</dd></div>
                             <div><dt>Currency</dt><dd>@currencyCode</dd></div>
                             @if (paymentReference.HasValue)
@@ -112,10 +134,18 @@
                         <div class="doc-card">
                             <span>Booking Details</span>
                             <dl class="doc-mini-list">
-                                <div><dt>Sport</dt><dd>@bookingInvoice.SportName</dd></div>
-                                <div><dt>Court</dt><dd>@bookingInvoice.CourtName</dd></div>
-                                <div><dt>Date</dt><dd>@bookingInvoice.BookingDate.ToString("dddd, MMM dd yyyy")</dd></div>
-                                <div><dt>Time</dt><dd>@bookingInvoice.StartTime.ToString("hh\\:mm tt") - @bookingInvoice.EndTime.ToString("hh\\:mm tt")</dd></div>
+                                <div><dt>Sport</dt><dd>@sportSummary</dd></div>
+                                <div><dt>Court</dt><dd>@courtSummary</dd></div>
+                                @if (isGrouped)
+                                {
+                                    <div><dt>Schedule</dt><dd>@groupSchedule</dd></div>
+                                    <div><dt>Time</dt><dd>@groupSlots.Count separate sessions (see charges)</dd></div>
+                                }
+                                else
+                                {
+                                    <div><dt>Date</dt><dd>@bookingInvoice.BookingDate.ToString("dddd, MMM dd yyyy")</dd></div>
+                                    <div><dt>Time</dt><dd>@bookingInvoice.StartTime.ToString("hh\\:mm tt") - @bookingInvoice.EndTime.ToString("hh\\:mm tt")</dd></div>
+                                }
                             </dl>
                         </div>
                     }
@@ -158,27 +188,58 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <tr>
-                                <td>
+                            @if (isGrouped)
+                            {
+                                @foreach (var slot in groupSlots)
+                                {
+                                    var slotInvoice = SlotInvoice(slot.Id);
+                                    var slotSubtotal = slotInvoice?.Subtotal ?? slot.TotalAmount;
+                                    var slotDiscount = slotInvoice?.DiscountAmount ?? 0m;
+                                    var slotTax = slotInvoice?.TaxAmount ?? 0m;
+                                    var slotTotal = slotInvoice?.TotalAmount ?? slot.TotalAmount;
+                                    <tr>
+                                        <td>
+                                            <strong>@slot.Court.Name booking</strong>
+                                            <small>@slot.BookingDate.ToString("MMM dd, yyyy") · @slot.StartTime.ToString("hh\\:mm tt") - @slot.EndTime.ToString("hh\\:mm tt")</small>
+                                        </td>
+                                        <td>@currency @slotSubtotal.ToString("N0")</td>
+                                        <td>@currency @slotDiscount.ToString("N0")</td>
+                                        <td>@currency @slotTax.ToString("N0")</td>
+                                        <td>@currency @slotTotal.ToString("N0")</td>
+                                    </tr>
+                                }
+                                <tr class="doc-total-row">
+                                    <td><strong>Total (@groupSlots.Count sessions)</strong></td>
+                                    <td><strong>@currency @subtotal.ToString("N0")</strong></td>
+                                    <td><strong>@currency @discount.ToString("N0")</strong></td>
+                                    <td><strong>@currency @tax.ToString("N0")</strong></td>
+                                    <td><strong>@currency @total.ToString("N0")</strong></td>
+                                </tr>
+                            }
+                            else
+                            {
+                                <tr>
+                                    <td>
+                                        @if (bookingInvoice != null)
+                                        {
+                                            <strong>@bookingInvoice.CourtName booking</strong>
+                                            <small>@bookingInvoice.BookingDate.ToString("MMM dd, yyyy") · @bookingInvoice.StartTime.ToString("hh\\:mm tt") - @bookingInvoice.EndTime.ToString("hh\\:mm tt")</small>
+                                        }
+                                        else
+                                        {
+                                            <strong>@membershipInvoice!.PlanName membership</strong>
+                                            <small>@membershipInvoice.StartDate.ToString("MMM dd, yyyy") - @membershipInvoice.ExpiryDate.ToString("MMM dd, yyyy")</small>
+                                        }
+                                    </td>
+                                    <td>@currency @subtotal.ToString("N0")</td>
                                     @if (bookingInvoice != null)
                                     {
-                                        <strong>@bookingInvoice.CourtName booking</strong>
-                                        <small>@bookingInvoice.BookingDate.ToString("MMM dd, yyyy") · @bookingInvoice.StartTime.ToString("hh\\:mm tt") - @bookingInvoice.EndTime.ToString("hh\\:mm tt")</small>
+                                        <td>@currency @discount.ToString("N0")</td>
                                     }
-                                    else
-                                    {
-                                        <strong>@membershipInvoice!.PlanName membership</strong>
-                                        <small>@membershipInvoice.StartDate.ToString("MMM dd, yyyy") - @membershipInvoice.ExpiryDate.ToString("MMM dd, yyyy")</small>
-                                    }
-                                </td>
-                                <td>@currency @subtotal.ToString("N0")</td>
-                                @if (bookingInvoice != null)
-                                {
-                                    <td>@currency @discount.ToString("N0")</td>
-                                }
-                                <td>@currency @tax.ToString("N0")</td>
-                                <td>@currency @total.ToString("N0")</td>
-                            </tr>
+                                    <td>@currency @tax.ToString("N0")</td>
+                                    <td>@currency @total.ToString("N0")</td>
+                                </tr>
+                            }
                         </tbody>
                     </table>
                     @if (!string.IsNullOrWhiteSpace(planDescription))
