@@ -68,6 +68,8 @@ namespace GameHub.Models.Entities
 
         public DateTime? PasswordChangedAt { get; set; }
 
+        public bool MustChangePassword { get; set; }
+
         [MaxLength(200)]
         public string? AddressLine1 { get; set; }
 

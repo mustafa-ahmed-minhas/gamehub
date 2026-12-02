@@ -470,6 +470,7 @@ namespace GameHub.Controllers
             var now = DateTime.UtcNow;
             customer.PasswordHash = CustomerPasswordHelper.HashPassword(customer, model.LoginPassword);
             customer.HasOnlineAccount = true;
+            customer.MustChangePassword = true;
             customer.OnlineAccountCreatedAt = now;
             customer.PasswordChangedAt = now;
             customer.EmailVerified = false;

@@ -40,7 +40,7 @@ namespace GameHub.Filters
             var customer = await dbContext.Customers
                 .AsNoTracking()
                 .Where(item => item.Id == customerId)
-                .Select(item => new { item.IsActive, item.HasOnlineAccount, item.IsBlacklisted })
+                .Select(item => new { item.IsActive, item.HasOnlineAccount, item.IsBlacklisted, item.MustChangePassword })
                 .FirstOrDefaultAsync();
 
             if (customer == null || !customer.IsActive || !customer.HasOnlineAccount)
@@ -55,6 +55,12 @@ namespace GameHub.Filters
                 await context.HttpContext.SignOutAsync(AuthConstants.CustomerScheme);
                 context.HttpContext.Items["CustomerAccessMessage"] = "Your account requires support assistance.";
                 context.Result = new RedirectToActionResult("Login", "Account", null);
+                return;
+            }
+
+            if (customer.MustChangePassword)
+            {
+                context.Result = new RedirectToActionResult("SetupPassword", "Account", null);
             }
         }
     }

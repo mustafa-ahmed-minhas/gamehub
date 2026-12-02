@@ -913,6 +913,9 @@ namespace GameHub.Migrations
                     b.Property<DateOnly?>("MembershipStartDate")
                         .HasColumnType("date");
 
+                    b.Property<bool>("MustChangePassword")
+                        .HasColumnType("bit");
+
                     b.Property<string>("NationalIdNumber")
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");

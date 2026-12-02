@@ -257,9 +257,78 @@ namespace GameHub.Controllers
             await _dbContext.SaveChangesAsync();
 
             await SignInCustomerAsync(customer, model.RememberMe);
+
+            if (customer.MustChangePassword)
+            {
+                TempData.SetToast("warning", "Password Setup Required", "Your account uses a temporary password. Set a new password to continue.");
+                return RedirectToAction(nameof(SetupPassword));
+            }
+
             TempData.SetToast("success", "Welcome Back", $"Good to see you, {customer.FirstName}.");
 
             return Redirect(model.ReturnUrl ?? Url.Action("Index", "MyAccount")!);
+        }
+
+        [HttpGet]
+        [CustomerPrincipal]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> SetupPassword()
+        {
+            var customer = await GetPasswordSetupCustomerAsync(tracked: false);
+            if (customer == null)
+            {
+                return RedirectToAction(nameof(Login));
+            }
+
+            if (!customer.MustChangePassword)
+            {
+                return RedirectToAction("Index", "MyAccount");
+            }
+
+            var settings = await _dbContext.SystemSettings.AsNoTracking().FirstOrDefaultAsync();
+            ApplySignupPasswordPolicy(settings);
+            return View(new CustomerSetupPasswordViewModel());
+        }
+
+        [HttpPost]
+        [CustomerPrincipal]
+        [ValidateAntiForgeryToken]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> SetupPassword(CustomerSetupPasswordViewModel model)
+        {
+            var customer = await GetPasswordSetupCustomerAsync(tracked: true);
+            if (customer == null)
+            {
+                return RedirectToAction(nameof(Login));
+            }
+
+            if (!customer.MustChangePassword)
+            {
+                return RedirectToAction("Index", "MyAccount");
+            }
+
+            await ValidateSetupPasswordAsync(model);
+            if (!ModelState.IsValid)
+            {
+                model.NewPassword = string.Empty;
+                model.ConfirmPassword = string.Empty;
+                return View(model);
+            }
+
+            var now = DateTime.UtcNow;
+            customer.PasswordHash = CustomerPasswordHelper.HashPassword(customer, model.NewPassword);
+            customer.MustChangePassword = false;
+            customer.PasswordChangedAt = now;
+            customer.UpdatedAt = now;
+            customer.FailedLoginAttempts = 0;
+            customer.LockoutEndAt = null;
+            await _dbContext.SaveChangesAsync();
+
+            await HttpContext.SignOutAsync(AuthConstants.CustomerScheme);
+            HttpContext.Session.Clear();
+
+            TempData.SetToast("success", "Password Updated", "Sign in again with your new password to continue.");
+            return RedirectToAction(nameof(Login));
         }
 
         [HttpPost]
@@ -543,6 +612,55 @@ namespace GameHub.Controllers
                 {
                     ModelState.AddModelError(nameof(model.NationalIdNumber), "This CNIC / National ID is already registered to another GameHub account.");
                 }
+            }
+        }
+
+        private async Task<Customer?> GetPasswordSetupCustomerAsync(bool tracked)
+        {
+            var result = await HttpContext.AuthenticateAsync(AuthConstants.CustomerScheme);
+            if (!result.Succeeded || result.Principal?.Identity?.IsAuthenticated != true)
+            {
+                return null;
+            }
+
+            HttpContext.User = result.Principal;
+
+            if (!int.TryParse(result.Principal.FindFirstValue(ClaimTypes.NameIdentifier), out var customerId))
+            {
+                return null;
+            }
+
+            var query = _dbContext.Customers.Where(item =>
+                item.Id == customerId && item.HasOnlineAccount && item.IsActive && !item.IsBlacklisted);
+
+            return tracked
+                ? await query.FirstOrDefaultAsync()
+                : await query.AsNoTracking().FirstOrDefaultAsync();
+        }
+
+        private async Task ValidateSetupPasswordAsync(CustomerSetupPasswordViewModel model)
+        {
+            var settings = await _dbContext.SystemSettings.AsNoTracking().FirstOrDefaultAsync();
+            ApplySignupPasswordPolicy(settings);
+
+            if (string.IsNullOrEmpty(model.NewPassword))
+            {
+                return;
+            }
+
+            var minimumLength = Math.Max(settings?.PasswordMinLength ?? 8, 8);
+            if (model.NewPassword.Length < minimumLength)
+            {
+                ModelState.AddModelError(nameof(model.NewPassword), $"Password must be at least {minimumLength} characters.");
+            }
+
+            if (settings?.RequireStrongPassword != false &&
+                (!model.NewPassword.Any(char.IsUpper) ||
+                 !model.NewPassword.Any(char.IsLower) ||
+                 !model.NewPassword.Any(char.IsDigit) ||
+                 !model.NewPassword.Any(ch => !char.IsLetterOrDigit(ch))))
+            {
+                ModelState.AddModelError(nameof(model.NewPassword), "Password must include uppercase, lowercase, number and special character.");
             }
         }
 
