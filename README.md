@@ -33,6 +33,17 @@ operational lifecycle of a sports arena:
 | Frontend | Hand-written CSS and JavaScript in `wwwroot` (no build step) |
 | Third-party UI | Bootstrap 5.3.3, Bootstrap Icons, Chart.js 4.4.9, FullCalendar 6, jQuery Validation (loaded from CDN) |
 
+## Mobile App
+
+This repository is a monorepo. Alongside the ASP.NET Core web application it contains
+**GameHub Mobile** in [`mobile/`](mobile/README.md) — an Expo / React Native (TypeScript)
+companion that lets an active administrator sign in and review live dashboard, booking,
+CRM and sales data from a phone. It is a read-only client of the same backend API and
+adds no server-side behavior beyond the existing mobile API endpoints.
+
+See the [mobile README](mobile/README.md) for prerequisites, environment setup, scripts,
+and build/release instructions.
+
 ## Prerequisites
 
 1. **.NET 10 SDK** (10.0.301 or later)
@@ -177,6 +188,7 @@ Filters/                     Authorization and validation attributes
 Helpers/                     Password, token, enum and UI helpers
 Data/                        DbContext and demo data seeder
 Migrations/                  EF Core migrations and model snapshot
+mobile/                      Expo / React Native admin app (see mobile/README.md)
 wwwroot/
   css/  js/                  Static stylesheets and scripts
   images/                    Image asset folders

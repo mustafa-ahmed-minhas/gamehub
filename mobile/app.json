@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "GameHub Mobile",
+    "slug": "gamehub-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#070707",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.gamehub.mobile",
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "f5676f43-3a40-403c-92cf-fcaadaeb30b6"
+      }
+    },
+    "owner": "mustafaahmedminhass",
+    "plugins": [
+      "expo-font",
+      "expo-secure-store"
+    ]
+  }
+}
