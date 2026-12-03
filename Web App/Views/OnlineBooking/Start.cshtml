@@ -127,16 +127,10 @@
             </section>
 
             <section class="booking-section">
-                <h2>Player and booking details</h2>
-                <div class="form-grid two">
-                    <div class="form-floating">
-                        <input class="form-control" type="number" min="1" max="@Model.Capacity" value="1" name="PlayerCount" data-player-count />
-                        <label>Player Count</label>
-                    </div>
-                    <div class="form-floating">
-                        <input class="form-control" name="SpecialRequest" maxlength="500" placeholder="Special request" />
-                        <label>Special Request</label>
-                    </div>
+                <h2>Booking details</h2>
+                <div class="form-floating">
+                    <input class="form-control" name="SpecialRequest" maxlength="500" placeholder="Special request" />
+                    <label>Special Request</label>
                 </div>
                 <div class="form-floating">
                     <textarea class="form-control" name="CustomerNotes" maxlength="500" placeholder="Notes" style="height: 110px"></textarea>
@@ -201,10 +195,6 @@
                 <div class="summary-row">
                     <span><i class="bi bi-hourglass-split"></i> Duration</span>
                     <strong data-summary-pricing>Awaiting slot</strong>
-                </div>
-                <div class="summary-row">
-                    <span><i class="bi bi-people"></i> Players</span>
-                    <strong data-summary-players>1</strong>
                 </div>
                 <ul class="summary-slot-list" data-summary-slots hidden></ul>
             </div>

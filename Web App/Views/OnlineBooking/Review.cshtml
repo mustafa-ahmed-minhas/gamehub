@@ -26,7 +26,6 @@
                 {
                     <div><i class="bi bi-calendar3"></i><strong>Date & Time</strong><span>@Model.BookingDate.ToString("dddd, MMM dd yyyy") · @Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</span></div>
                 }
-                <div><i class="bi bi-people"></i><strong>Players</strong><span>@Model.PlayerCount</span></div>
                 <div><i class="bi bi-stars"></i><strong>Membership</strong><span>@(Model.MembershipSummary ?? "No membership benefit applied")</span></div>
             </div>
             <div class="checkout-actions">

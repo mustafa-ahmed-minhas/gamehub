@@ -254,7 +254,6 @@ namespace GameHub.Controllers
             if (requested.Count > MaxSlotsPerBooking) return (false, $"You can book a maximum of {MaxSlotsPerBooking} time slots at a time.", null, new());
 
             var settings = await GetSettingsAsync();
-            if (model.PlayerCount < 1 || model.PlayerCount > 500) return (false, "Player count is invalid.", null, new());
             if (model.CustomerNotes?.Length > 500 || model.SpecialRequest?.Length > 500) return (false, "Notes and special requests must be 500 characters or fewer.", null, new());
             if (requirePolicies && (!model.AcceptBookingPolicy || !model.AcceptCancellationPolicy)) return (false, "Please accept the booking and cancellation policies.", null, new());
 
@@ -271,7 +270,6 @@ namespace GameHub.Controllers
 
                 if (!TimeOnly.TryParse(slot.StartTime, out var start)) return (false, "Select a valid start time.", court, new());
                 var end = start.AddMinutes(slot.DurationMinutes);
-                if (model.PlayerCount > slotCourt.Capacity) return (false, $"{slotCourt.Name}: player count must be between 1 and {slotCourt.Capacity}.", court, new());
 
                 // Overlaps only matter inside the same court; slots on different courts
                 // may share a time. The database recheck only knows about saved bookings.
@@ -342,7 +340,6 @@ namespace GameHub.Controllers
                 StartTime = first.Start,
                 EndTime = first.End,
                 DurationMinutes = first.DurationMinutes,
-                PlayerCount = model.PlayerCount,
                 CustomerMembershipId = first.Price.CustomerMembershipId,
                 MembershipSummary = membershipSummary,
                 CustomerNotes = Clean(model.CustomerNotes),
@@ -615,7 +612,6 @@ namespace GameHub.Controllers
                 StartTime = checkout.StartTime,
                 EndTime = checkout.EndTime,
                 DurationMinutes = checkout.DurationMinutes,
-                PlayerCount = checkout.PlayerCount,
                 MembershipSummary = checkout.MembershipSummary,
                 CustomerNotes = checkout.CustomerNotes,
                 SpecialRequest = checkout.SpecialRequest,

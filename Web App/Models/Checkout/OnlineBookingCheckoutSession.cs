@@ -20,7 +20,6 @@ namespace GameHub.Models.Checkout
         public TimeOnly StartTime { get; set; }
         public TimeOnly EndTime { get; set; }
         public int DurationMinutes { get; set; }
-        public int PlayerCount { get; set; }
         public int? CustomerMembershipId { get; set; }
         public string? MembershipSummary { get; set; }
         public string? CustomerNotes { get; set; }

@@ -39,7 +39,6 @@
                         <div><i class="bi bi-clock"></i><strong>Time</strong><span>@Model.StartTime.ToString("hh:mm tt") - @Model.EndTime.ToString("hh:mm tt")</span></div>
                         <div><i class="bi bi-hourglass-split"></i><strong>Duration</strong><span>@Model.DurationMinutes minutes</span></div>
                     }
-                    <div><i class="bi bi-people"></i><strong>Players</strong><span>@Model.PlayerCount</span></div>
                     <div><i class="bi bi-stars"></i><strong>Membership</strong><span>@(Model.MembershipSummary ?? "No membership benefit applied")</span></div>
                     <div><i class="bi bi-check2-circle"></i><strong>Policies</strong><span>Booking and cancellation policies accepted</span></div>
                 </div>

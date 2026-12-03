@@ -18,13 +18,11 @@
         const slotCartInputs = document.querySelector('[data-slot-cart-inputs]');
         const summarySlotList = document.querySelector('[data-summary-slots]');
         const maxSlots = Math.max(1, Number(root.dataset.maxSlots) || 5);
-        const playerCount = document.querySelector('[data-player-count]');
         const token = form?.querySelector('input[name="__RequestVerificationToken"]')?.value || '';
         const currency = document.querySelector('[data-summary-total]')?.textContent || '';
         const customerPanel = document.querySelector('[data-customer-panel]');
         const courtOptions = Array.from(document.querySelectorAll('[data-court-option]'));
         const courtInput = document.querySelector('[data-booking-court]');
-        const courtCapacityById = new Map(courtOptions.map((button) => [Number(button.dataset.courtOption), Number(button.dataset.courtCapacity) || 0]));
         const courtNameById = new Map(courtOptions.map((button) => [Number(button.dataset.courtOption), button.dataset.courtName || 'Court']));
         const courtSportNameById = new Map(courtOptions.map((button) => [Number(button.dataset.courtOption), button.dataset.courtSportName || 'Sport']));
         let activeCourtId = Number(root.dataset.courtId) || Number(courtInput?.value) || 0;
@@ -43,7 +41,6 @@
             const sportId = courtOptions.find((button) => Number(button.dataset.courtOption) === courtId)?.dataset.courtSport;
             if (sportId) root.dataset.sportId = sportId;
             courtOptions.forEach((button) => button.classList.toggle('selected', Number(button.dataset.courtOption) === courtId));
-            syncPlayerLimit();
             markGridSelections();
             if (reload) loadSlots();
         }
@@ -69,10 +66,6 @@
         });
 
         dateInput?.addEventListener('change', () => { loadSlots(); loadMembershipSummary(); });
-        playerCount?.addEventListener('input', () => {
-            document.querySelector('[data-summary-players]').textContent = playerCount.value || '1';
-            calculatePrice();
-        });
 
         document.querySelector('[data-slot-cart-clear]')?.addEventListener('click', () => {
             cart.length = 0;
@@ -144,18 +137,6 @@
             });
         }
 
-        function syncPlayerLimit() {
-            if (!playerCount) return;
-            const courtsInCart = [...new Set(cart.map((slot) => courtIdOf(slot)))];
-            const ids = courtsInCart.length ? courtsInCart : (activeCourtId ? [activeCourtId] : []);
-            const capacities = ids.map((id) => courtCapacityById.get(id) || 0).filter((value) => value > 0);
-            const capacity = capacities.length ? Math.min(...capacities) : Number(playerCount.max) || 4;
-            playerCount.max = String(capacity);
-            if (Number(playerCount.value) > capacity) playerCount.value = String(capacity);
-            const playersLabel = document.querySelector('[data-summary-players]');
-            if (playersLabel) playersLabel.textContent = playerCount.value || '1';
-        }
-
         function syncCart() {
             const ordered = [...cart].sort((a, b) => a.date === b.date
                 ? (a.start === b.start ? a.courtId - b.courtId : a.start.localeCompare(b.start))
@@ -206,7 +187,6 @@
                 summarySlotList.innerHTML = ordered.map((slot) => `<li><span>${escapeHtml(slot.date)} · ${escapeHtml(slot.courtName)}</span><strong>${escapeHtml(slot.display)}</strong></li>`).join('');
             }
 
-            syncPlayerLimit();
             markGridSelections();
             calculatePrice();
         }

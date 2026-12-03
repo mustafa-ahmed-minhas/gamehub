@@ -20,7 +20,6 @@ namespace GameHub.Models.ViewModels
         public TimeOnly StartTime { get; set; }
         public TimeOnly EndTime { get; set; }
         public int DurationMinutes { get; set; }
-        public int PlayerCount { get; set; }
         public string? MembershipSummary { get; set; }
         public string? CustomerNotes { get; set; }
         public string? SpecialRequest { get; set; }

@@ -657,7 +657,6 @@ namespace GameHub.Controllers
                 {
                     var slot = slots[i];
                     var slotCourt = CourtFor(slot);
-                    if (checkout.PlayerCount > slotCourt.Capacity) return (false, $"{slotCourt.Name} allows up to {slotCourt.Capacity} players. Your test payment has been reversed. Please adjust the player count.");
                     var available = await _validationService.CheckAvailabilityAsync(slotCourt.Id, slot.BookingDate, slot.StartTime, slot.EndTime);
                     if (!available.IsAvailable)
                     {
@@ -689,7 +688,7 @@ namespace GameHub.Controllers
                         StartTime = slot.StartTime,
                         EndTime = slot.EndTime,
                         DurationMinutes = slot.DurationMinutes,
-                        PlayerCount = checkout.PlayerCount,
+                        PlayerCount = 1, // Customer bookings no longer collect a player count; the required column keeps its default.
                         Source = BookingSource.Website,
                         Status = BookingStatus.PendingApproval,
                         PaymentStatus = PaymentStatus.Paid,
@@ -858,7 +857,6 @@ namespace GameHub.Controllers
             StartTime = checkout.StartTime,
             EndTime = checkout.EndTime,
             DurationMinutes = checkout.DurationMinutes,
-            PlayerCount = checkout.PlayerCount,
             CurrencySymbol = checkout.CurrencySymbol,
             BaseAmount = checkout.BaseAmount,
             MembershipDiscountAmount = checkout.MembershipDiscountAmount,

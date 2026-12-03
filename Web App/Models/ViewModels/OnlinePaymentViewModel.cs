@@ -35,7 +35,6 @@ namespace GameHub.Models.ViewModels
         public TimeOnly StartTime { get; set; }
         public TimeOnly EndTime { get; set; }
         public int DurationMinutes { get; set; }
-        public int PlayerCount { get; set; }
         public string CurrencySymbol { get; set; } = "Rs";
         public decimal BaseAmount { get; set; }
         public decimal MembershipDiscountAmount { get; set; }

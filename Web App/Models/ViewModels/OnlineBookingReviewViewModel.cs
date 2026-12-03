@@ -21,9 +21,6 @@ namespace GameHub.Models.ViewModels
         /// </summary>
         public List<OnlineBookingSlotInput> Slots { get; set; } = new();
 
-        [Range(1, 500)]
-        public int PlayerCount { get; set; } = 1;
-
         [MaxLength(500)]
         public string? CustomerNotes { get; set; }
 
