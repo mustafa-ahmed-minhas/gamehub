@@ -187,8 +187,18 @@ app.MapControllerRoute(
 
 app.MapHub<CrmNotificationsHub>(CrmNotificationsHub.Route);
 
-// Ensure the built-in Administrator exists in every environment. This creates
-// only that account (hashed via PasswordHelper) and never seeds demo data.
+// A fresh clone must reach a working demo state on any SQL Server instance:
+// apply pending migrations, ensure the built-in Administrator exists, then seed
+// the idempotent demo dataset (arena setup, customers, employees, job postings
+// and one account per role). The seeder never duplicates records and never
+// modifies the built-in Administrator.
+using (var scope = app.Services.CreateScope())
+{
+    var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    await dbContext.Database.MigrateAsync();
+}
+
 await AdminAccountInitializer.EnsureAdminAccountAsync(app.Services);
+await DemoDataSeeder.SeedAsync(app.Services, app.Configuration, app.Logger);
 
 app.Run();

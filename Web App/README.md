@@ -31,7 +31,7 @@ operational lifecycle of a sports arena:
 | Framework | ASP.NET Core MVC on **.NET 10** (`net10.0`) |
 | Views | Razor (`.cshtml`), 6 layouts |
 | ORM | Entity Framework Core **10.0.10** (`UseSqlServer`) |
-| Database | SQL Server / SQL Server Express LocalDB |
+| Database | SQL Server / SQL Server Express (LocalDB supported via override) |
 | Authentication | ASP.NET Core Cookie Authentication, dual scheme (admin + customer) |
 | Session | Distributed Memory Cache + Session |
 | Frontend | Hand-written CSS and JavaScript in `wwwroot` (no build step) |
@@ -47,18 +47,20 @@ overview at [../README.md](../README.md) and the read-only mobile companion at
 
 1. **.NET 10 SDK** (10.0.301 or later)
    Verify with `dotnet --list-sdks`
-2. **SQL Server Express LocalDB** (Windows only) — used by the default connection string
-   Verify with `sqllocaldb info`
+2. **SQL Server Express** with the default instance name `SQLEXPRESS` — used by the
+   tracked connection string. Any SQL Server edition works if you point the app at it
+   through a connection-string override (see below).
+   Verify with `sqlcmd -S ".\SQLEXPRESS" -E -Q "SELECT @@VERSION"`
 3. **Git**
 4. Internet access — NuGet restore, the local `dotnet-ef` tool restore, and CDN assets
    (Bootstrap, Chart.js, FullCalendar, Google Fonts) are fetched at runtime
 
 ### Database connection
 
-The tracked `appsettings.json` points at SQL Server Express LocalDB:
+The tracked `appsettings.json` points at the default SQL Server Express instance:
 
 ```
-Server=(localdb)\MSSQLLocalDB;Database=GameHubFYPDb;Trusted_Connection=True;...
+Server=.\SQLEXPRESS;Database=GameHubFYPDb;Trusted_Connection=True;...
 ```
 
 Override it **without editing any tracked file**, in increasing order of precedence:
@@ -72,7 +74,7 @@ Override it **without editing any tracked file**, in increasing order of precede
 At startup the application logs the resolved target without credentials:
 
 ```
-GameHub database target: server '(localdb)\MSSQLLocalDB', database 'GameHubFYPDb'.
+GameHub database target: server '<MACHINE>\SQLEXPRESS', database 'GameHubFYPDb'.
 ```
 
 Always check this line: a different machine (or a different user profile) normally means a
@@ -91,25 +93,59 @@ dotnet tool restore
 `dotnet tool restore` installs the repository-pinned `dotnet-ef` tool declared in
 `.config/dotnet-tools.json`. No global tool installation is required.
 
-## Database Migrations
+## Database Migrations and Demo Seeding
 
-From this `Web App/` folder, apply the EF Core migrations to create/update the
-`GameHubFYPDb` database:
+Startup applies everything automatically. On every run the application:
+
+1. Applies any pending EF Core migrations (`Database.MigrateAsync`), creating the
+   database and schema on a fresh SQL Server instance.
+2. Ensures the built-in administrator exists (`Data/AdminAccountInitializer.cs`).
+3. Seeds the portable demo dataset (`Data/DemoDataSeeder.cs`).
+
+The seeder matches every record by a natural key (sport/facility/court code, customer
+code, employee number, job reference, e-mail address), so repeated starts never create
+duplicates and existing records are left untouched. It is safe to run against a brand-new
+database or an already populated one.
+
+Seeded demo data:
+
+| Area | Content |
+|---|---|
+| Sports | Padel, Badminton, Football, Cricket (exactly these four) |
+| Facilities | GameHub Indoor Arena, GameHub Outdoor Complex |
+| Courts | 2 padel, 2 badminton, 1 football turf, 1 cricket pitch |
+| Pricing | PKR rates for 60 and 120-minute bookings, off-peak and peak (17:00 onward) |
+| Schedules | 06:00–23:59 daily, 60-minute slots |
+| CRM | 20 customers (Pakistani names, unique codes/phones/e-mails/CNICs) |
+| HR | 20 employees across 9 departments, reporting lines, 3 open job postings |
+| Users | One login per role (see credentials below) |
+
+To apply migrations manually (optional):
 
 ```bash
 dotnet ef database update
 ```
 
-Migrations resolve the same connection string as the application (including the local
-override and environment variables). They create or update the **schema only**; they do
-not seed demo data. The repository does not ship a database file, so master data
-(sports, facilities, courts, pricing, schedules, membership plans, settings) must already
-exist in the target database, for example by restoring the delivered backup.
+The demo password defaults to `Demo@123`. Override it before first start if needed
+without editing tracked files:
 
-## Reset Transactional Data
+```bash
+set Demo__SeedPassword=YourDemoPassword
+```
 
-To permanently clear CRM, Sales, Operations and HR transactional records and reseed their
-identity columns while keeping master data, system settings and users/roles:
+The built-in administrator password is not configurable here; it is created only once by
+`AdminAccountInitializer` and is never changed by the demo seeder.
+
+## Reset Demo Data
+
+`scripts/reset-transactional-data.sql` returns the database to an empty demo baseline:
+
+- Clears transactional/operational data (bookings, payments, invoices, sales, CRM, HR,
+  customers) and resets their identity columns.
+- Clears arena master data (sports, facilities, courts, pricing, schedules) so the
+  seeder can re-create the canonical four-sport setup.
+- Deletes every user **except** `admin@gamehub.com`.
+- Preserves the schema, `SystemSettings`, membership plans and the built-in Admin.
 
 1. Stop the application.
 2. Take a backup of the target database.
@@ -117,19 +153,15 @@ identity columns while keeping master data, system settings and users/roles:
 4. Run the script **against that database**:
 
 ```bash
-sqlcmd -S "<server>" -d "<database>" -E -C -b -i scripts/reset-transactional-data.sql
+sqlcmd -S ".\SQLEXPRESS" -d GameHubFYPDb -E -C -b -i scripts/reset-transactional-data.sql
 ```
 
-For the default LocalDB setup:
+5. Start the application again. Migrations are already applied; the demo dataset and the
+   business role accounts are re-created automatically.
 
-```bash
-sqlcmd -S "(localdb)\MSSQLLocalDB" -d GameHubFYPDb -E -C -b -i scripts/reset-transactional-data.sql
-```
-
-The script is idempotent, prints the target server/database, preserves master and
-administration data, and ends with a verification result set. Run it separately on every
-SQL Server instance that hosts a copy of the application database; it cannot reach other
-machines' LocalDB instances.
+The script is idempotent, prints the target server/database and ends with a verification
+result set. Run it separately on every SQL Server instance that hosts a copy of the
+application database.
 
 ## Run
 
@@ -150,22 +182,34 @@ dotnet dev-certs https --trust
 ### Development environment
 
 The `Properties/launchSettings.json` profiles (`http` and `https`) set
-`ASPNETCORE_ENVIRONMENT=Development`. On startup the application only ensures the
-built-in administrator exists (`Data/AdminAccountInitializer.cs`); it does not seed
-demo data. The historical demo seeder (`Data/DatabaseSeeder.cs`) remains in the
-repository for reference but is not invoked by `Program.cs`.
+`ASPNETCORE_ENVIRONMENT=Development`. Startup applies migrations and runs the demo
+seeder in every environment, so a clean clone is immediately usable. The historical
+`Data/DatabaseSeeder.cs` remains in the repository for reference but is not invoked.
 
-## Default Admin Login
+## Demo Login Credentials
+
+Every application role has one account. Business accounts all share the demo password
+(`Demo@123` unless overridden with `Demo:SeedPassword`); the built-in administrator keeps
+its own password.
 
 | Role | Email | Password |
 |---|---|---|
-| Admin | `admin@gamehub.com` | `Admin@123` |
+| Admin | `admin@gamehub.com` | `GameHub@123` |
+| Manager | `manager@gamehub.com` | `Demo@123` |
+| Receptionist | `reception@gamehub.com` | `Demo@123` |
+| Finance | `finance@gamehub.com` | `Demo@123` |
+| Sales | `sales@gamehub.com` | `Demo@123` |
+| CRM | `crm@gamehub.com` | `Demo@123` |
+| HR | `hr@gamehub.com` | `Demo@123` |
+| Operations | `operations@gamehub.com` | `Demo@123` |
 
-On a brand-new database created only by migrations, the administrator is created by
-`AdminAccountInitializer` with the password `GameHub@123`; change it after the first
-sign-in.
+On a brand-new database the administrator is created by `AdminAccountInitializer` with
+`GameHub@123`. On an existing database the administrator row is preserved untouched, so
+its current password remains in force (the long-lived development database in this
+repository still uses the older `Admin@123`).
 
-> Change the default password immediately before any real deployment.
+> These are demo credentials for the client demonstration. Change the administrator
+> password and the demo password before any real deployment.
 
 ---
 

@@ -29,13 +29,15 @@ GameHub/
 cd "Web App"
 dotnet restore
 dotnet tool restore
-dotnet ef database update
 dotnet run --launch-profile https
 ```
 
-Then open <https://localhost:7001> (or `http://localhost:5113`). See
-[`Web App/README.md`](Web%20App/README.md) for prerequisites, configuration, the default
-admin login, database/migrations and deployment notes.
+On startup the app applies EF Core migrations and seeds the portable demo dataset
+(four sports, courts and PKR pricing, 20 customers, 20 employees, job postings and one
+login per role). It is idempotent, so restarting never duplicates data. Then open
+<https://localhost:7001> (or `http://localhost:5113`). See
+[`Web App/README.md`](Web%20App/README.md) for prerequisites, configuration, demo
+credentials, database reset/seeding and deployment notes.
 
 ### Mobile App
 

@@ -1,14 +1,18 @@
 /*
-    GameHub - transactional data reset
+    GameHub - demo database reset
 
-    Removes CRM, Sales, Operations and HR transactional records, then reseeds the
-    identity columns of the cleared tables. Master data (sports, facilities, courts,
-    pricing, schedules, membership plans), system settings and administration data
-    (users/roles) are preserved.
+    Clears transactional/operational data, arena master data (sports, facilities,
+    courts, pricing and schedules) and every user except the built-in
+    administrator, then reseeds the identity columns of the cleared tables.
 
-    The script is idempotent and must be run against the database the application
-    actually connects to. A reset on one SQL Server instance does not affect any
-    other instance (for example LocalDB on another machine).
+    Preserved: database schema/migrations, SystemSettings (application settings),
+    membership plans and the built-in Admin account (admin@gamehub.com).
+
+    The application re-creates the demo dataset on its next start
+    (Data/DemoDataSeeder.cs): four sports, indoor/outdoor facilities, courts,
+    PKR pricing for 60/120-minute slots, 20 customers, 20 employees, job
+    postings and one login per role. That seeding is idempotent, so this script
+    can be run again at any time.
 
     Usage (stop the application first, and take a backup):
 
@@ -16,11 +20,14 @@
 
     Example:
 
-        sqlcmd -S "(localdb)\MSSQLLocalDB" -d GameHubFYPDb -E -C -b -i scripts/reset-transactional-data.sql
+        sqlcmd -S ".\SQLEXPRESS" -d GameHubFYPDb -E -C -b -i scripts/reset-transactional-data.sql
 */
 
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
+/* Filtered indexes (unique indexes with filters) require these SET options for DML. */
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
 
 PRINT 'GameHub reset target: ' + @@SERVERNAME + ' / ' + DB_NAME();
 
@@ -79,7 +86,7 @@ DELETE FROM dbo.CustomerMemberships;
 /* Customers */
 DELETE FROM dbo.Customers;
 
-/* HR */
+/* HR transactional data (no candidates are seeded; these clear any leftovers) */
 DELETE FROM dbo.ImprovementPlans;
 DELETE FROM dbo.PerformanceMeetings;
 DELETE FROM dbo.PerformanceWarnings;
@@ -99,23 +106,35 @@ DELETE FROM dbo.JobPostings;
 UPDATE dbo.Employees SET ReportingManagerId = NULL;
 DELETE FROM dbo.Employees;
 
+/* Arena master data (re-created by Data/DemoDataSeeder.cs on next start) */
+DELETE FROM dbo.CourtSchedules;
+DELETE FROM dbo.CourtPricings;
+DELETE FROM dbo.Courts;
+DELETE FROM dbo.Facilities;
+DELETE FROM dbo.Sports;
+
+/* Keep only the built-in administrator; demo role accounts are re-created on start */
+DELETE FROM dbo.Users WHERE LOWER(Email) <> N'admin@gamehub.com';
+
 COMMIT TRANSACTION;
 
-/* Reset identity seeds on every cleared table. For an empty table, the next row gets Id 1. */
+/* Reset identity seeds on every cleared table. For an empty table, the next row gets Id 1.
+   Users is intentionally omitted: the preserved administrator keeps its identity value. */
 DECLARE @cleared TABLE (TableName sysname PRIMARY KEY);
 INSERT INTO @cleared (TableName) VALUES
 ('BookingGroups'),('BookingInvoices'),('BookingReminders'),('Bookings'),
-('ClearanceItems'),('CustomerBookingRequests'),('CustomerMemberships'),('CustomerNotifications'),
+('ClearanceItems'),('CourtPricings'),('CourtSchedules'),('Courts'),
+('CustomerBookingRequests'),('CustomerMemberships'),('CustomerNotifications'),
 ('Customers'),('DocumentActivities'),('DocumentApprovals'),('DocumentEditHistories'),
-('DocumentRevisions'),('Employees'),('ImprovementPlans'),('Interviews'),
+('DocumentRevisions'),('Employees'),('Facilities'),('ImprovementPlans'),('Interviews'),
 ('JobApplicationDocuments'),('JobApplications'),('JobOfferDocuments'),('JobOffers'),
 ('JobPostings'),('JobPostingScreeningQuestions'),('JobPostingSkills'),('LeadActivities'),
 ('Leads'),('MembershipInvoices'),('Opportunities'),('OpportunityActivities'),
 ('PaymentAllocations'),('PaymentReceipts'),('PaymentRefunds'),('Payments'),
 ('PaymentTransactions'),('PerformanceCases'),('PerformanceMeetings'),('PerformanceWarnings'),
 ('SalesInvoiceItems'),('SalesInvoices'),('SalesOrderItems'),('SalesOrders'),
-('SalesQuotationItems'),('SalesQuotations'),('TerminationDocuments'),('TerminationRequests'),
-('TerminationStatusHistories');
+('SalesQuotationItems'),('SalesQuotations'),('Sports'),('TerminationDocuments'),
+('TerminationRequests'),('TerminationStatusHistories');
 
 DECLARE @table sysname, @sql nvarchar(400);
 DECLARE seed_cursor CURSOR LOCAL FAST_FORWARD FOR SELECT TableName FROM @cleared ORDER BY TableName;
@@ -130,7 +149,7 @@ END
 CLOSE seed_cursor;
 DEALLOCATE seed_cursor;
 
-/* Post-reset verification: transactional tables must be empty, master/admin data intact. */
+/* Post-reset verification: cleared tables must be empty, preserved data intact. */
 SELECT 'Bookings' AS CheckName, COUNT(*) AS [Rows] FROM dbo.Bookings
 UNION ALL SELECT 'BookingGroups', COUNT(*) FROM dbo.BookingGroups
 UNION ALL SELECT 'Customers', COUNT(*) FROM dbo.Customers
@@ -143,13 +162,13 @@ UNION ALL SELECT 'Payments', COUNT(*) FROM dbo.Payments
 UNION ALL SELECT 'PaymentRefunds', COUNT(*) FROM dbo.PaymentRefunds
 UNION ALL SELECT 'Employees', COUNT(*) FROM dbo.Employees
 UNION ALL SELECT 'JobPostings', COUNT(*) FROM dbo.JobPostings
+UNION ALL SELECT 'Sports', COUNT(*) FROM dbo.Sports
+UNION ALL SELECT 'Facilities', COUNT(*) FROM dbo.Facilities
+UNION ALL SELECT 'Courts', COUNT(*) FROM dbo.Courts
+UNION ALL SELECT 'CourtPricings', COUNT(*) FROM dbo.CourtPricings
+UNION ALL SELECT 'CourtSchedules', COUNT(*) FROM dbo.CourtSchedules
 UNION ALL SELECT '-- preserved: Users', COUNT(*) FROM dbo.Users
-UNION ALL SELECT '-- preserved: Sports', COUNT(*) FROM dbo.Sports
-UNION ALL SELECT '-- preserved: Facilities', COUNT(*) FROM dbo.Facilities
-UNION ALL SELECT '-- preserved: Courts', COUNT(*) FROM dbo.Courts
-UNION ALL SELECT '-- preserved: CourtPricings', COUNT(*) FROM dbo.CourtPricings
-UNION ALL SELECT '-- preserved: CourtSchedules', COUNT(*) FROM dbo.CourtSchedules
 UNION ALL SELECT '-- preserved: MembershipPlans', COUNT(*) FROM dbo.MembershipPlans
 UNION ALL SELECT '-- preserved: SystemSettings', COUNT(*) FROM dbo.SystemSettings;
 
-PRINT 'GameHub transactional data reset complete.';
+PRINT 'GameHub demo reset complete. Start the web app to re-create the demo dataset.';
