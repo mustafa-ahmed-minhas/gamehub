@@ -177,7 +177,6 @@ namespace GameHub.Models.ViewModels
         [MaxLength(500), RegularExpression(@"^[A-Za-z0-9\s,#\-]*$", ErrorMessage = "Use letters, numbers, spaces, commas, hashtags and hyphens only.")]
         public string? Tags { get; set; }
         public bool IsActive { get; set; } = true;
-        public bool IsLeadConversion { get; set; }
         public string CurrencySymbol { get; set; } = "Rs";
         public IReadOnlyList<SelectListItem> LeadOptions { get; set; } = Array.Empty<SelectListItem>();
         public IReadOnlyList<SelectListItem> CustomerOptions { get; set; } = Array.Empty<SelectListItem>();

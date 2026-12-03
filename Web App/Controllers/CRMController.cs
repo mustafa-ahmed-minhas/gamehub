@@ -18,14 +18,12 @@ namespace GameHub.Controllers
     {
         private static readonly int[] PageSizes = { 10, 25, 50 };
         private readonly ApplicationDbContext _dbContext;
-        private readonly ICustomerCodeService _customerCodeService;
         private readonly IWebsiteInquiryNotifier _websiteInquiryNotifier;
         private readonly ILogger<CRMController> _logger;
 
-        public CRMController(ApplicationDbContext dbContext, ICustomerCodeService customerCodeService, IWebsiteInquiryNotifier websiteInquiryNotifier, ILogger<CRMController> logger)
+        public CRMController(ApplicationDbContext dbContext, IWebsiteInquiryNotifier websiteInquiryNotifier, ILogger<CRMController> logger)
         {
             _dbContext = dbContext;
-            _customerCodeService = customerCodeService;
             _websiteInquiryNotifier = websiteInquiryNotifier;
             _logger = logger;
         }
@@ -572,7 +570,6 @@ namespace GameHub.Controllers
             {
                 LeadId = lead.Id,
                 CustomerId = lead.CustomerId,
-                IsLeadConversion = true,
                 Name = $"{lead.CustomerName} - {lead.ServiceInterest.GetDisplayName()}",
                 Type = MapOpportunityType(lead.ServiceInterest),
                 ExpectedCloseDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(14)),
@@ -589,7 +586,7 @@ namespace GameHub.Controllers
         }
 
         [HttpPost, ValidateAntiForgeryToken]
-        public async Task<IActionResult> ConvertToOpportunity([FromRoute] int id, OpportunityFormViewModel model, bool createCustomerFromLead = false)
+        public async Task<IActionResult> ConvertToOpportunity([FromRoute] int id, OpportunityFormViewModel model)
         {
             if (!CanManageOpportunities()) return RedirectToAction("NotFound", "Error");
             var lead = await _dbContext.Leads.FirstOrDefaultAsync(x => x.Id == id);
@@ -601,14 +598,13 @@ namespace GameHub.Controllers
                 return RedirectToAction(nameof(LeadDetails), new { id });
             }
             model.LeadId = id;
-            model.IsLeadConversion = true;
             NormalizeOpportunity(model);
             await ValidateOpportunityAsync(model);
             if (!ModelState.IsValid) return View("OpportunityForm", await AddOpportunityOptionsAsync(model));
             var previousLeadStatus = lead.Status;
             try
             {
-                var opportunity = await ConvertLeadAsync(lead, model, createCustomerFromLead);
+                var opportunity = await ConvertLeadAsync(lead, model);
                 if (opportunity == null)
                 {
                     const string duplicateMessage = "This lead was already converted to an opportunity. Open the existing opportunity instead of creating another one.";
@@ -650,7 +646,7 @@ namespace GameHub.Controllers
         }
 
         [HttpPost, ValidateAntiForgeryToken]
-        public async Task<IActionResult> CreateOpportunity(OpportunityFormViewModel model, bool createCustomerFromLead = false)
+        public async Task<IActionResult> CreateOpportunity(OpportunityFormViewModel model)
         {
             if (!CanManageOpportunities()) return RedirectToAction("NotFound", "Error");
             NormalizeOpportunity(model);
@@ -670,7 +666,7 @@ namespace GameHub.Controllers
             if (!ModelState.IsValid) return View("OpportunityForm", await AddOpportunityOptionsAsync(model));
             try
             {
-                var opportunity = await ConvertLeadAsync(lead, model, createCustomerFromLead);
+                var opportunity = await ConvertLeadAsync(lead, model);
                 if (opportunity == null)
                 {
                     const string duplicateMessage = "This lead was already converted to an opportunity. Open the existing opportunity instead of creating another one.";
@@ -1404,14 +1400,11 @@ namespace GameHub.Controllers
         private static OpportunityType MapOpportunityType(LeadServiceInterest interest) => interest switch { LeadServiceInterest.Membership => OpportunityType.Membership, LeadServiceInterest.CorporateBooking => OpportunityType.CorporatePackage, LeadServiceInterest.Tournament => OpportunityType.Tournament, LeadServiceInterest.Event => OpportunityType.Event, LeadServiceInterest.Coaching => OpportunityType.Coaching, _ => OpportunityType.CourtBooking };
         private static int StageProbability(OpportunityStage stage) => OpportunityStageRules.DefaultProbability(stage);
         private static void ApplyStageRules(Opportunity opportunity) { if (opportunity.Stage == OpportunityStage.Won) { opportunity.ProbabilityPercentage = 100; opportunity.WonAt ??= DateTime.UtcNow; opportunity.ActualCloseDate ??= DateOnly.FromDateTime(DateTime.UtcNow); } if (opportunity.Stage == OpportunityStage.Lost) { opportunity.ProbabilityPercentage = 0; opportunity.LostAt ??= DateTime.UtcNow; opportunity.ActualCloseDate ??= DateOnly.FromDateTime(DateTime.UtcNow); } }
-        private async Task<Customer?> FindCustomerForLeadAsync(Lead lead) => await _dbContext.Customers.FirstOrDefaultAsync(x => (!string.IsNullOrWhiteSpace(lead.Email) && x.Email == lead.Email) || (!string.IsNullOrWhiteSpace(lead.Phone) && x.PrimaryPhone == lead.Phone) || (!string.IsNullOrWhiteSpace(lead.WhatsAppNumber) && x.WhatsAppNumber == lead.WhatsAppNumber));
         private static string? LeadRequirementSummary(Lead lead)
         {
             var parts = new[] { lead.InquirySubject, lead.InquiryDetails }.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()).ToArray();
             return parts.Length == 0 ? null : string.Join(Environment.NewLine + Environment.NewLine, parts);
         }
-        private static string FirstName(string name) => (name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "Customer").Trim();
-        private static string LastName(string name) => string.Join(" ", name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1)).Trim() is { Length: > 0 } value ? value : "Lead";
 
         /// <summary>
         /// Shared conversion path for every Lead -> Opportunity entry point.
@@ -1419,43 +1412,15 @@ namespace GameHub.Controllers
         /// opportunity (the one-to-one relationship is also enforced by a unique
         /// index, this just fails fast with a clear message instead).
         /// </summary>
-        private async Task<Opportunity?> ConvertLeadAsync(Lead lead, OpportunityFormViewModel model, bool createCustomerFromLead)
+        private async Task<Opportunity?> ConvertLeadAsync(Lead lead, OpportunityFormViewModel model)
         {
             // Hard guard behind the UI: a lead that is not qualified must never
             // become an opportunity, whatever entry point called this method.
             if (lead.Status != LeadStatus.Qualified || lead.IsConverted || await _dbContext.Opportunities.AnyAsync(x => x.LeadId == lead.Id)) return null;
             await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+            // Customers are only ever linked when they already exist (set on the
+            // lead or picked on the form). Conversion never creates a customer.
             var customerId = lead.CustomerId ?? model.CustomerId;
-            if (!customerId.HasValue && createCustomerFromLead)
-            {
-                var existing = await FindCustomerForLeadAsync(lead);
-                if (existing != null)
-                {
-                    customerId = existing.Id;
-                }
-                else
-                {
-                    var customer = new Customer
-                    {
-                        CustomerCode = await _customerCodeService.GenerateNextCodeAsync(),
-                        FirstName = FirstName(lead.CustomerName),
-                        LastName = LastName(lead.CustomerName),
-                        Email = lead.Email,
-                        PrimaryPhone = lead.Phone ?? lead.WhatsAppNumber ?? string.Empty,
-                        WhatsAppNumber = lead.WhatsAppNumber,
-                        OrganizationName = lead.OrganizationName,
-                        CustomerType = string.IsNullOrWhiteSpace(lead.OrganizationName) ? CustomerType.Individual : CustomerType.Corporate,
-                        CustomerSource = CustomerSource.Other,
-                        PreferredContactMethod = PreferredContactMethod.Phone,
-                        Country = "Pakistan",
-                        IsActive = true,
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    _dbContext.Customers.Add(customer);
-                    await _dbContext.SaveChangesAsync();
-                    customerId = customer.Id;
-                }
-            }
 
             var opportunity = new Opportunity();
             MapOpportunity(model, opportunity);

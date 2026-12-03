@@ -43,24 +43,6 @@
             <main class="lead-form-main">
                 <div asp-validation-summary="ModelOnly" class="lead-form-summary"></div>
 
-                @if (Model.IsLeadConversion)
-                {
-                    <div class="lead-form-alert info">
-                        <span class="lead-form-alert-icon"><i class="bi bi-arrow-right-circle"></i></span>
-                        <div class="lead-form-alert-body">
-                            <strong>Created from a qualified lead</strong>
-                            <p>This opportunity is prefilled from a lead. Saving it converts the lead and keeps both records linked.</p>
-                            @if (Model.CustomerId == null)
-                            {
-                                <label class="lead-checkline">
-                                    <input type="checkbox" name="createCustomerFromLead" value="true" id="createCustomerFromLead" />
-                                    <span>Create a customer profile from this lead if none exists</span>
-                                </label>
-                            }
-                        </div>
-                    </div>
-                }
-
                 @if (isTerminal)
                 {
                     <div class="lead-form-alert info">
