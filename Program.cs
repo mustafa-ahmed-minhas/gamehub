@@ -1,9 +1,12 @@
+using System.Security.Claims;
 using GameHub.Data;
 using GameHub.Helpers;
 using GameHub.Hubs;
 using GameHub.Services.Implementations;
 using GameHub.Services.Interfaces;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,7 +24,10 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(connectionString));
 
-builder.Services
+var jwtSettings = builder.Configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>() ?? new JwtSettings();
+builder.Services.AddSingleton(jwtSettings);
+
+var authenticationBuilder = builder.Services
     .AddAuthentication(AuthConstants.Scheme)
     .AddCookie(AuthConstants.Scheme, options =>
     {
@@ -48,6 +54,59 @@ builder.Services
         options.AccessDeniedPath = "/Error/NotFound";
     });
 
+// The mobile API uses bearer tokens; the MVC app keeps using the cookie scheme
+// above as its default. Without a configured secret the scheme is not registered
+// and the mobile login endpoint fails closed.
+if (jwtSettings.TryCreateSigningKey(out var jwtSigningKey))
+{
+    authenticationBuilder.AddJwtBearer(options =>
+    {
+        options.MapInboundClaims = true;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtSettings.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtSettings.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = jwtSigningKey,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(1),
+            NameClaimType = ClaimTypes.Name,
+            RoleClaimType = ClaimTypes.Role
+        };
+
+        // Keep mobile API failures JSON. Without an explicit body the status-code
+        // pages middleware would re-execute these as an HTML error page.
+        options.Events = new JwtBearerEvents
+        {
+            OnChallenge = async context =>
+            {
+                context.HandleResponse();
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    success = false,
+                    message = "Your session is no longer valid. Please sign in again.",
+                    data = (object?)null,
+                    errors = (object?)null
+                });
+            },
+            OnForbidden = async context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    success = false,
+                    message = "This account is not allowed to use the mobile app.",
+                    data = (object?)null,
+                    errors = (object?)null
+                });
+            }
+        };
+    });
+}
+
 builder.Services.AddAuthorization();
 builder.Services.AddSignalR();
 builder.Services.AddScoped<IWebsiteInquiryNotifier, WebsiteInquiryNotifier>();
@@ -70,6 +129,7 @@ builder.Services.AddControllersWithViews(options =>
     // are silently skipped whenever the form contains any other validation error.
     options.ValidateComplexTypesIfChildValidationFails = true;
 });
+builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
 builder.Services.AddScoped<ICustomerCodeService, CustomerCodeService>();
 builder.Services.AddScoped<IMembershipNumberService, MembershipNumberService>();
 builder.Services.AddScoped<IBookingNumberService, BookingNumberService>();
