@@ -49,7 +49,7 @@ does not create, edit, approve, cancel, or take payments. All writes stay in the
 
 ## Screenshots
 
-Screenshots are not committed yet. To add them, place PNGs under `mobile/screenshots/`
+Screenshots are not committed yet. To add them, place PNGs under `Mobile App/screenshots/`
 and reference them here, for example:
 
 ```
@@ -101,7 +101,7 @@ The app is a small, typed client with a clean separation of concerns:
 ## Project Structure
 
 ```
-mobile/
+Mobile App/
 ├── App.tsx                 Root component: fonts, auth gate, status bar
 ├── index.ts                Expo entry (registerRootComponent)
 ├── app.json                Expo app config (name, icons, plugins, EAS id)
@@ -131,13 +131,13 @@ mobile/
 - **Expo Go** app on a device, or an **Android emulator** / **iOS simulator**.
   For a full native Android build you also need a configured Android SDK.
 - The **GameHub backend** running and reachable from the device:
-  `dotnet run --launch-profile http` from the repository root (listens on port `5113`).
+  `dotnet run --launch-profile http` from the `Web App/` folder (listens on port `5113`).
 - A JWT signing secret configured on the backend (`Jwt__Secret`), otherwise the login
   endpoint fails closed and returns `503`.
 
 ## Getting Started
 
-From the `mobile/` directory:
+From the `Mobile App/` directory:
 
 ```bash
 # 1. Install dependencies (lockfile-exact)
@@ -246,7 +246,7 @@ No minimum OS versions are pinned in this repository; Expo SDK 58 defaults apply
 ## Troubleshooting
 
 - **"This app build has no API server configured"** — `EXPO_PUBLIC_API_BASE_URL` is unset.
-  Create `mobile/.env` from `.env.example`, set the URL, and restart Metro.
+  Create `Mobile App/.env` from `.env.example`, set the URL, and restart Metro.
 - **Connection refused / timeout** — confirm the backend is running, the URL/port is
   correct (`5113`), and a physical device is on the same Wi-Fi as the computer.
 - **"blocks plain HTTP connections"** — you are running a production-mode build against an

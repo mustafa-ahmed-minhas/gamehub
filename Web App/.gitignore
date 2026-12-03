@@ -1,0 +1,26 @@
+# Web application local/runtime ignores (paths are relative to this folder).
+# Generic .NET/IDE/build ignores live in the repository-root .gitignore.
+
+# Runtime user uploads: never commit customer or employee files.
+# git does not descend into an excluded directory, so the subfolders are
+# re-included before their .gitkeep placeholders can be kept.
+wwwroot/uploads/*
+!wwwroot/uploads/.gitkeep
+!wwwroot/uploads/customers/
+wwwroot/uploads/customers/*
+!wwwroot/uploads/customers/.gitkeep
+!wwwroot/uploads/employees/
+wwwroot/uploads/employees/*
+!wwwroot/uploads/employees/.gitkeep
+
+# HR applicant content (CVs, supporting documents): never commit user data.
+Storage/hr/**
+!Storage/hr/**/
+!Storage/hr/**/.gitkeep
+
+# Machine-local configuration overrides (may contain connection strings/secrets).
+appsettings.*.Local.json
+
+# Ad-hoc local debugging / smoke-test scripts.
+smoke-*.ps1
+cleanup-*.sql
